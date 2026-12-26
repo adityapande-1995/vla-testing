@@ -82,9 +82,19 @@ class Colab:
             if "LAUNCHED" in out: break
             time.sleep(5 * attempt)
         else: sys.exit("Could not start the command on the VM:\n" + out[-1500:])
+        # Colab reclaims machines whose notebook kernel is idle, and a detached command doesn't count as
+        # activity. So keep a cell running in the kernel until the command is done.
+        hold = ("import time  # VLA_HOLD\n"
+                f"_end = time.time() + {limit}\n"
+                f"while time.time() < _end and 'VLA_EXIT ' not in open({log!r}).read(): time.sleep(3)\n")
+        holder = None
         seen, misses, deadline = "", 0, time.time() + limit + 120
         with tempfile.TemporaryDirectory() as d:
             while time.time() < deadline:
+                if holder is None or holder.poll() is not None:  # first time, or its connection dropped
+                    holder = subprocess.Popen(["colab", "exec", "-s", self.session, "--timeout", "0"], text=True,
+                                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    holder.stdin.write(hold); holder.stdin.close()
                 copy = Path(d) / "log"
                 copy.unlink(missing_ok=True)
                 try: self.cli("download", "-s", self.session, log, str(copy), timeout=60)
@@ -94,10 +104,15 @@ class Colab:
                     text = text[:text.rfind("\n") + 1]  # whole lines only
                     for line in text[len(seen):].splitlines(): on_line(line)
                     seen = text
-                    if re.search(r"^VLA_EXIT \d+$", seen, re.M): return seen
+                    if re.search(r"^VLA_EXIT \d+$", seen, re.M):
+                        try: holder.wait(20)
+                        except subprocess.TimeoutExpired: holder.kill()
+                        return seen
                 else:
                     misses += 1
-                    if misses >= 15: sys.exit("Lost contact with the Colab machine")
+                    if misses >= 15:
+                        holder.kill()
+                        sys.exit("Lost contact with the Colab machine")
                 time.sleep(POLL)
         sys.exit("Timed out:\n" + seen[-1500:])
     def fetch(self, name, folder):
@@ -308,7 +323,7 @@ def main():
             print(f"\n[{n}/{len(groups)}] scene: {g[0]['scene']}", flush=True)
             try: failed += run_group(place, g, suites[g[0]["scene"]], folder)
             except (SystemExit, Exception) as e:  # one bad group should not lose the others
-                failed += len(g)
+                failed += len(g) - sum((folder / f"{r['name']}.mp4").exists() for r in g)
                 print(f"  FAILED: {e}", flush=True)
     finally:
         place.finish()
