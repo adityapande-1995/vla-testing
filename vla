@@ -8,41 +8,35 @@
   ./vla experiment.yaml                 run everything in a config file
   ./vla "put the bowl on the plate"
   ./vla "put the bowl on the plate" --scene "turn on the stove"
+  ./vla experiment.yaml --here          run on this machine (Linux + NVIDIA GPU), not Colab
   ./vla --list          show scenes
   ./vla --stop          shut down a GPU left on with --keep
 """
-import argparse, json, re, subprocess, sys, time
+import argparse, json, os, re, subprocess, sys, time
 from pathlib import Path
 
 import yaml
 
 HERE = Path(__file__).resolve().parent
 S = "vla-cli"  # our own session name, so we never touch other Colab sessions
-SETUP = r"""
-set -e
-if [ -f /content/.vla_ready ]; then echo SETUP_OK; exit 0; fi
-nvidia-smi -L
-apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libegl1-mesa-dev libgles2-mesa-dev libosmesa6-dev cmake build-essential > /dev/null
-git clone -q https://github.com/huggingface/lerobot.git /content/lerobot
-cd /content/lerobot
-git checkout -q 9f4476652dc4371618fcbe1607620e2e3b9e46a2
-uv venv -q --python 3.12 /content/venv
-PY=/content/venv/bin/python
-uv pip install -q --python $PY --no-deps -r /content/requirements.lock.txt
-uv pip install -q --python $PY --no-deps --index-url https://download.pytorch.org/whl/cpu 'torchcodec==0.17.0+cpu'
-uv pip install -q --python $PY --no-deps -e .
-$PY -c "import torch; assert torch.cuda.is_available(), 'no GPU'"
-touch /content/.vla_ready
-echo SETUP_OK
-"""
+LOCAL = False  # --here: run on this machine instead of Colab
+
+def vm(path):
+    """Where something lives on the machine that runs the robot."""
+    return str(Path(os.environ.get("VLA_HOME", HERE / ".vla")).resolve() / path) if LOCAL else f"/content/{path}"
 
 def colab(*args, stdin=None, timeout=120):
     r = subprocess.run(["colab", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
     return r.returncode, r.stdout + r.stderr
 
 def remote(cmd, marker, limit):
-    """Run a command on the VM; fail unless its output contains `marker`."""
+    """Run a command where the robot runs; fail unless its output contains `marker`."""
+    if LOCAL:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=limit,
+                           env={**os.environ, "MPLBACKEND": "agg", "MUJOCO_GL": "egl"})
+        out = r.stdout[-6000:] + (r.stderr[-3000:] if r.returncode else "")
+        if marker not in out: sys.exit("Failed:\n" + out[-3500:])
+        return out
     code = ("import subprocess, os\n"
             "r = subprocess.run(%r, stdin=subprocess.DEVNULL, capture_output=True, text=True, "
             "env={**os.environ, 'MPLBACKEND': 'agg', 'MUJOCO_GL': 'egl'})\n"
@@ -115,14 +109,15 @@ def prepare(runs, suites):
 
 def run_group(group, suite):
     limit = 600 + 2 * sum(r["max_steps"] for r in group)
-    out = remote(["/content/venv/bin/python", "/content/prompt_vla.py", "--suite", suite, "--out", "/content/demo",
+    out = remote([vm("venv/bin/python"), str(HERE / "prompt_vla.py") if LOCAL else vm("prompt_vla.py"),
+                  "--suite", suite, "--out", str(HERE / "videos") if LOCAL else vm("demo"),
                   "--jobs", json.dumps(group)], "RESULT {", limit)
     results = {x["name"]: x for x in map(json.loads, re.findall(r"RESULT (\{.*\})", out))}
     failed = 0
     for r in group:
         print(f"\n  {r['prompt']}", flush=True)
         video, res = HERE / "videos" / f"{r['name']}.mp4", results.get(r["name"])
-        if res: colab("download", "-s", S, f"/content/demo/{r['name']}.mp4", str(video))
+        if res and not LOCAL: colab("download", "-s", S, f"/content/demo/{r['name']}.mp4", str(video))
         if not res or not video.exists():
             failed += 1
             print("  FAILED: " + ("video did not download" if res else "did not finish\n" + out[-1500:]), flush=True)
@@ -140,9 +135,12 @@ def main():
     p.add_argument("--gpu", default="T4")
     p.add_argument("--layout", type=int, default=0, help="which starting layout of the objects")
     p.add_argument("--keep", action="store_true", help="leave the GPU on for the next prompt (costs credits)")
+    p.add_argument("--here", action="store_true", help="run on this machine instead of Colab")
     p.add_argument("--list", action="store_true")
     p.add_argument("--stop", action="store_true")
     a = p.parse_args()
+    global LOCAL
+    LOCAL = a.here
 
     scenes = [l.split("\t") for l in (HERE / "scenes.tsv").read_text().splitlines()]
     if a.list:
@@ -158,18 +156,19 @@ def main():
     suites = {n: s for s, n in scenes}
     groups = prepare(runs, suites)  # checks everything before renting a GPU
     (HERE / "videos").mkdir(exist_ok=True)
-    print(f"{len(runs)} run(s) on {a.gpu}", flush=True)
+    print(f"{len(runs)} run(s) on {'this machine' if LOCAL else a.gpu}", flush=True)
     failed = 0
     try:
-        if not running():
+        if not LOCAL and not running():
             print(f"starting {a.gpu}...", flush=True)
             _, out = colab("new", "-s", S, "--gpu", a.gpu, timeout=300)
             if "READY" not in out: sys.exit("Could not start the GPU:\n" + out[-1500:])
-        for f in ("requirements.lock.txt", "prompt_vla.py"):
+        for f in () if LOCAL else ("setup.sh", "requirements.lock.txt", "prompt_vla.py"):
             _, out = colab("upload", "-s", S, str(HERE / f), f"/content/{f}")
             if "Uploaded" not in out: sys.exit("Upload failed:\n" + out[-1500:])
         print("setting up (a few minutes on a new GPU)...", flush=True)
-        remote(["bash", "-c", SETUP], "SETUP_OK", 900)
+        remote(["bash", str(HERE / "setup.sh")] if LOCAL else ["env", "VLA_HOME=/content", "bash", "/content/setup.sh"],
+               "SETUP_OK", 1800 if LOCAL else 900)
         for n, g in enumerate(groups, 1):
             print(f"\n[{n}/{len(groups)}] {g[0]['scene']} | {', '.join(dict.fromkeys(r['model'] for r in g))}", flush=True)
             try: failed += run_group(g, suites[g[0]["scene"]])
@@ -177,7 +176,8 @@ def main():
                 failed += len(g)
                 print(f"  FAILED: {e}", flush=True)
     finally:
-        if a.keep: print("GPU left ON. Stop it with: ./vla --stop")
+        if LOCAL: pass
+        elif a.keep: print("GPU left ON. Stop it with: ./vla --stop")
         else: stop()
     if failed: sys.exit(f"{failed} of {len(runs)} run(s) failed")
 
