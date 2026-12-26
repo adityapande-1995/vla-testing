@@ -45,9 +45,13 @@ class Colab:
         r = subprocess.run(["colab", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
         return r.stdout + r.stderr
     def running(self):
-        return f"[{self.session}]" in self.cli("sessions")
+        """True or False, or None if Colab could not be asked (e.g. signed out)."""
+        r = subprocess.run(["colab", "sessions"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        return None if r.returncode else f"[{self.session}]" in r.stdout + r.stderr
     def start(self):
-        if not self.running():
+        on = self.running()
+        if on is None: sys.exit("Can't reach Colab. Run `colab sessions` in a terminal and sign in if asked.")
+        if not on:
             print(f"starting {self.gpu}...", flush=True)
             out = self.cli("new", "-s", self.session, "--gpu", self.gpu, timeout=300)
             if "READY" not in out: sys.exit("Could not start the GPU:\n" + out[-1500:])
@@ -68,7 +72,8 @@ class Colab:
         else: self.stop()
     def stop(self):
         self.cli("stop", "-s", self.session)
-        print(f"WARNING: GPU may still be on! Run: colab stop -s {self.session}" if self.running() else "GPU is off.")
+        if self.running() is False: print("GPU is off.")
+        else: print(f"WARNING: could not confirm the GPU is off! Run: colab stop -s {self.session}")
 
 REMOTES = {"colab": Colab}
 
