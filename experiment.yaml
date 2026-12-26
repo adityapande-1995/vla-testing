@@ -1,6 +1,11 @@
 # Run with: ./vla experiment.yaml
-gpu: T4                # T4, L4, A100...
-keep: false            # true leaves the GPU on afterwards (costs credits)
+
+# Where to run
+mode: remote           # remote = rent a GPU; local = this machine (Linux + NVIDIA GPU)
+remote:                # ignored when mode is local
+  type: colab          # the only type for now
+  gpu: T4              # T4, L4, A100...
+  keep: false          # true leaves the GPU on afterwards (costs credits)
 
 # Defaults. Any of these can also be set on a single run below.
 model: lerobot/smolvla_libero   # Hugging Face name, or name@revision

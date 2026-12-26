@@ -3,14 +3,14 @@
 # requires-python = ">=3.10"
 # dependencies = ["pyyaml"]
 # ///
-"""Prompt a simulated robot on a Colab GPU and get a video back.
+"""Prompt a simulated robot and get a video back.
 
   ./vla experiment.yaml                 run everything in a config file
+  ./vla experiment.yaml --mode local    same, but on this machine (Linux + NVIDIA GPU)
   ./vla "put the bowl on the plate"
   ./vla "put the bowl on the plate" --scene "turn on the stove"
-  ./vla experiment.yaml --here          run on this machine (Linux + NVIDIA GPU), not Colab
   ./vla --list          show scenes
-  ./vla --stop          shut down a GPU left on with --keep
+  ./vla --stop          shut down a remote GPU left on with keep
 """
 import argparse, json, os, re, subprocess, sys, time
 from pathlib import Path
@@ -18,40 +18,84 @@ from pathlib import Path
 import yaml
 
 HERE = Path(__file__).resolve().parent
-S = "vla-cli"  # our own session name, so we never touch other Colab sessions
-LOCAL = False  # --here: run on this machine instead of Colab
+VIDEOS = HERE / "videos"
+SIM_ENV = {"MPLBACKEND": "agg", "MUJOCO_GL": "egl"}
 
-def vm(path):
-    """Where something lives on the machine that runs the robot."""
-    return str(Path(os.environ.get("VLA_HOME", HERE / ".vla")).resolve() / path) if LOCAL else f"/content/{path}"
+# Where the robot runs. Each place has: home, code, out (paths there), start, run, fetch, finish.
+# To add another kind of remote, write a class like Colab and list it in REMOTES.
 
-def colab(*args, stdin=None, timeout=120):
-    r = subprocess.run(["colab", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
-    return r.returncode, r.stdout + r.stderr
-
-def remote(cmd, marker, limit):
-    """Run a command where the robot runs; fail unless its output contains `marker`."""
-    if LOCAL:
+class Local:
+    label = "this machine"
+    def __init__(self, options=None):
+        self.home = str(Path(os.environ.get("VLA_HOME", HERE / ".vla")).resolve())
+        self.code, self.out = str(HERE), str(VIDEOS)
+    def start(self): pass
+    def run(self, cmd, limit):
         r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=limit,
-                           env={**os.environ, "MPLBACKEND": "agg", "MUJOCO_GL": "egl"})
-        out = r.stdout[-6000:] + (r.stderr[-3000:] if r.returncode else "")
-        if marker not in out: sys.exit("Failed:\n" + out[-3500:])
-        return out
-    code = ("import subprocess, os\n"
-            "r = subprocess.run(%r, stdin=subprocess.DEVNULL, capture_output=True, text=True, "
-            "env={**os.environ, 'MPLBACKEND': 'agg', 'MUJOCO_GL': 'egl'})\n"
-            "print(r.stdout[-6000:])\nif r.returncode: print(r.stderr[-3000:])\n" % (cmd,))
-    _, out = colab("exec", "-s", S, "--timeout", str(limit), stdin=code, timeout=limit + 60)
-    if marker not in out:
-        sys.exit("Failed on the VM:\n" + out[-3500:])
+                           env={**os.environ, "VLA_HOME": self.home, **SIM_ENV})
+        return r.stdout[-6000:] + (r.stderr[-3000:] if r.returncode else "")
+    def fetch(self, name): pass  # already written to videos/
+    def finish(self): pass
+
+class Colab:
+    OPTIONS = {"gpu": "T4", "keep": False}
+    session = "vla-cli"  # our own session name, so we never touch other Colab sessions
+    home, code, out = "/content", "/content", "/content/demo"
+    def __init__(self, options):
+        self.gpu, self.keep = options["gpu"], options["keep"]
+        self.label = f"Colab {self.gpu}"
+    def cli(self, *args, stdin=None, timeout=120):
+        r = subprocess.run(["colab", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
+        return r.stdout + r.stderr
+    def running(self):
+        return f"[{self.session}]" in self.cli("sessions")
+    def start(self):
+        if not self.running():
+            print(f"starting {self.gpu}...", flush=True)
+            out = self.cli("new", "-s", self.session, "--gpu", self.gpu, timeout=300)
+            if "READY" not in out: sys.exit("Could not start the GPU:\n" + out[-1500:])
+        for f in ("setup.sh", "requirements.lock.txt", "prompt_vla.py"):
+            out = self.cli("upload", "-s", self.session, str(HERE / f), f"{self.code}/{f}")
+            if "Uploaded" not in out: sys.exit("Upload failed:\n" + out[-1500:])
+    def run(self, cmd, limit):
+        code = ("import subprocess, os\n"
+                "r = subprocess.run(%r, stdin=subprocess.DEVNULL, capture_output=True, text=True, "
+                "env={**os.environ, **%r})\n"
+                "print(r.stdout[-6000:])\nif r.returncode: print(r.stderr[-3000:])\n"
+                % (cmd, {"VLA_HOME": self.home, **SIM_ENV}))
+        return self.cli("exec", "-s", self.session, "--timeout", str(limit), stdin=code, timeout=limit + 60)
+    def fetch(self, name):
+        self.cli("download", "-s", self.session, f"{self.out}/{name}", str(VIDEOS / name))
+    def finish(self):
+        if self.keep: print("GPU left ON. Stop it with: ./vla --stop")
+        else: self.stop()
+    def stop(self):
+        self.cli("stop", "-s", self.session)
+        print(f"WARNING: GPU may still be on! Run: colab stop -s {self.session}" if self.running() else "GPU is off.")
+
+REMOTES = {"colab": Colab}
+
+def pick_place(config, args):
+    """Choose where to run from the file's `mode` and `remote`, with command-line flags winning."""
+    mode = args.mode or config.get("mode", "remote")
+    if mode not in ("local", "remote"): sys.exit(f"mode must be local or remote, got {mode!r}")
+    opts = config.get("remote") or {}
+    if not isinstance(opts, dict): sys.exit("remote must be a block with settings like 'type: colab'")
+    opts = dict(opts)
+    kind = opts.pop("type", "colab")
+    if kind not in REMOTES: sys.exit(f"unknown remote type {kind!r}; available: {sorted(REMOTES)}")
+    allowed = REMOTES[kind].OPTIONS
+    if bad := set(opts) - set(allowed): sys.exit(f"remote: unknown setting(s) {sorted(bad)}; allowed: {['type', *allowed]}")
+    for k, v in opts.items():
+        if type(v) is not type(allowed[k]): sys.exit(f"remote: {k} should look like {allowed[k]!r}, got {v!r}")
+    if mode == "local": return Local()
+    if args.gpu: opts["gpu"] = args.gpu
+    if args.keep: opts["keep"] = True
+    return REMOTES[kind]({**allowed, **opts})
+
+def check(out, marker):
+    if marker not in out: sys.exit("Failed:\n" + out[-3500:])
     return out
-
-def running():
-    return f"[{S}]" in colab("sessions")[1]
-
-def stop():
-    colab("stop", "-s", S)
-    print("WARNING: GPU may still be on! Run: colab stop -s " + S if running() else "GPU is off.")
 
 # setting: (default, check, what it must be)
 whole = lambda lo: lambda v: type(v) is int and v >= lo
@@ -73,9 +117,8 @@ def load_yaml(path):
     """Top-level settings are defaults; each entry in `runs` can override any of PARAMS."""
     c = yaml.safe_load(Path(path).read_text())
     if not isinstance(c, dict): sys.exit(f"{path}: expected settings like 'model: ...'")
-    top = {"gpu", "keep", "runs", *PARAMS}
+    top = {"mode", "remote", "runs", *PARAMS}
     if bad := set(c) - top: sys.exit(f"{path}: unknown setting(s) {sorted(bad)}; allowed: {sorted(top)}")
-    if not yesno(c.get("keep", False)): sys.exit(f"{path}: keep must be true or false")
     runs = []
     for i, r in enumerate(c.get("runs") or [], 1):
         r = {"prompt": r} if isinstance(r, str) else r
@@ -107,78 +150,68 @@ def prepare(runs, suites):
         groups[-1].append(r)
     return groups
 
-def run_group(group, suite):
+def run_group(place, group, suite):
     limit = 600 + 2 * sum(r["max_steps"] for r in group)
-    out = remote([vm("venv/bin/python"), str(HERE / "prompt_vla.py") if LOCAL else vm("prompt_vla.py"),
-                  "--suite", suite, "--out", str(HERE / "videos") if LOCAL else vm("demo"),
-                  "--jobs", json.dumps(group)], "RESULT {", limit)
+    out = check(place.run([f"{place.home}/venv/bin/python", f"{place.code}/prompt_vla.py", "--suite", suite,
+                           "--out", place.out, "--jobs", json.dumps(group)], limit), "RESULT {")
     results = {x["name"]: x for x in map(json.loads, re.findall(r"RESULT (\{.*\})", out))}
     failed = 0
     for r in group:
         print(f"\n  {r['prompt']}", flush=True)
-        video, res = HERE / "videos" / f"{r['name']}.mp4", results.get(r["name"])
-        if res and not LOCAL: colab("download", "-s", S, f"/content/demo/{r['name']}.mp4", str(video))
+        video, res = VIDEOS / f"{r['name']}.mp4", results.get(r["name"])
+        if res: place.fetch(video.name)
         if not res or not video.exists():
             failed += 1
-            print("  FAILED: " + ("video did not download" if res else "did not finish\n" + out[-1500:]), flush=True)
+            print("  FAILED: " + ("the video is missing" if res else "did not finish\n" + out[-1500:]), flush=True)
             continue
         print(f"  scene's own goal reached: {res['scene_goal_reached']}\n  video: {video}", flush=True)
-        with open(HERE / "videos" / "results.jsonl", "a") as f: f.write(json.dumps({**r, **res}) + "\n")
+        with open(VIDEOS / "results.jsonl", "a") as f: f.write(json.dumps({**r, **res, "ran_on": place.label}) + "\n")
         if sys.platform == "darwin": subprocess.run(["open", str(video)])
     return failed
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("prompt", nargs="?", help="a prompt, or a .yaml file")
-    p.add_argument("--scene", help="a scene from --list (default: the one named like the prompt, else 'turn on the stove')")
-    p.add_argument("--model", default="lerobot/smolvla_libero", help="a SmolVLA checkpoint trained on LIBERO")
-    p.add_argument("--gpu", default="T4")
-    p.add_argument("--layout", type=int, default=0, help="which starting layout of the objects")
-    p.add_argument("--keep", action="store_true", help="leave the GPU on for the next prompt (costs credits)")
-    p.add_argument("--here", action="store_true", help="run on this machine instead of Colab")
+    p.add_argument("--mode", choices=["local", "remote"], help="run here or on a remote GPU (default: remote)")
+    p.add_argument("--gpu", help="remote GPU type (default: T4)")
+    p.add_argument("--keep", action="store_true", help="leave the remote GPU on afterwards (costs credits)")
+    p.add_argument("--scene", help="single prompt only: a scene from --list")
+    p.add_argument("--model", help="single prompt only: a model on Hugging Face")
+    p.add_argument("--layout", type=int, help="single prompt only: starting layout of the objects")
     p.add_argument("--list", action="store_true")
     p.add_argument("--stop", action="store_true")
     a = p.parse_args()
-    global LOCAL
-    LOCAL = a.here
 
     scenes = [l.split("\t") for l in (HERE / "scenes.tsv").read_text().splitlines()]
     if a.list:
         for suite, name in scenes: print(f"{suite:15} {name}")
         return
-    if a.stop: return stop()
-    if not a.prompt: p.error("give a prompt, e.g. ./vla \"turn on the stove\"")
+    if a.stop: return Colab(Colab.OPTIONS).stop()
+    if not a.prompt: p.error('give a prompt or a .yaml file, e.g. ./vla "turn on the stove"')
+    config = {}
     if a.prompt.endswith((".yaml", ".yml")):
-        c, runs = load_yaml(a.prompt)
-        a.gpu, a.keep = c.get("gpu", a.gpu), a.keep or c.get("keep", False)
+        if a.scene or a.model or a.layout is not None: p.error("set scene, model and layout inside the file")
+        config, runs = load_yaml(a.prompt)
     else:
         runs = [{"prompt": a.prompt, "scene": a.scene, "model": a.model, "layout": a.layout}]
     suites = {n: s for s, n in scenes}
     groups = prepare(runs, suites)  # checks everything before renting a GPU
-    (HERE / "videos").mkdir(exist_ok=True)
-    print(f"{len(runs)} run(s) on {'this machine' if LOCAL else a.gpu}", flush=True)
+    place = pick_place(config, a)
+    VIDEOS.mkdir(exist_ok=True)
+    print(f"{len(runs)} run(s) on {place.label}", flush=True)
     failed = 0
     try:
-        if not LOCAL and not running():
-            print(f"starting {a.gpu}...", flush=True)
-            _, out = colab("new", "-s", S, "--gpu", a.gpu, timeout=300)
-            if "READY" not in out: sys.exit("Could not start the GPU:\n" + out[-1500:])
-        for f in () if LOCAL else ("setup.sh", "requirements.lock.txt", "prompt_vla.py"):
-            _, out = colab("upload", "-s", S, str(HERE / f), f"/content/{f}")
-            if "Uploaded" not in out: sys.exit("Upload failed:\n" + out[-1500:])
-        print("setting up (a few minutes on a new GPU)...", flush=True)
-        remote(["bash", str(HERE / "setup.sh")] if LOCAL else ["env", "VLA_HOME=/content", "bash", "/content/setup.sh"],
-               "SETUP_OK", 1800 if LOCAL else 900)
+        place.start()
+        print("setting up (a few minutes the first time)...", flush=True)
+        check(place.run(["bash", f"{place.code}/setup.sh"], 1800), "SETUP_OK")
         for n, g in enumerate(groups, 1):
             print(f"\n[{n}/{len(groups)}] {g[0]['scene']} | {', '.join(dict.fromkeys(r['model'] for r in g))}", flush=True)
-            try: failed += run_group(g, suites[g[0]["scene"]])
+            try: failed += run_group(place, g, suites[g[0]["scene"]])
             except (SystemExit, Exception) as e:  # one bad group should not lose the others
                 failed += len(g)
                 print(f"  FAILED: {e}", flush=True)
     finally:
-        if LOCAL: pass
-        elif a.keep: print("GPU left ON. Stop it with: ./vla --stop")
-        else: stop()
+        place.finish()
     if failed: sys.exit(f"{failed} of {len(runs)} run(s) failed")
 
 if __name__ == "__main__":

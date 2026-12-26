@@ -6,7 +6,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VLA_HOME="${VLA_HOME:-$HERE/.vla}"
 LEROBOT=9f4476652dc4371618fcbe1607620e2e3b9e46a2
 
-[ "$(uname -s)" = Linux ] || { echo "setup.sh needs Linux with an NVIDIA GPU. On a Mac, use ./vla without --here."; exit 1; }
+[ "$(uname -s)" = Linux ] || { echo "setup.sh needs Linux with an NVIDIA GPU. On a Mac, use mode: remote."; exit 1; }
 if [ -f "$VLA_HOME/.vla_ready" ]; then echo SETUP_OK; exit 0; fi
 command -v nvidia-smi > /dev/null || { echo "No NVIDIA GPU driver found."; exit 1; }
 command -v uv > /dev/null || { echo "uv is missing, see https://docs.astral.sh/uv/"; exit 1; }
