@@ -1,0 +1,29 @@
+# Same tasks, different models. Run with: ./vla compare_models.yaml
+mode: remote
+remote:
+  type: colab
+  gpu: T4
+  keep: false
+
+runs:
+  # A. Simple pick-up: does training on this robot matter?
+  - prompt: pick up the alphabet soup and place it in the basket
+    model: [lerobot/smolvla_base, lerobot/smolvla_libero, lerobot/xvla-libero]
+    layout: [0, 1, 2]
+    max_steps: 400
+
+  # C. Same scene, but ask for the milk: does any model listen?
+  - prompt: pick up the milk and place it in the basket
+    scene: pick up the alphabet soup and place it in the basket
+    goal: pick up the milk and place it in the basket
+    model: [lerobot/smolvla_base, lerobot/smolvla_libero, lerobot/xvla-libero]
+    max_steps: 400
+
+  # B. Long task with two objects: do better models pull ahead?
+  - prompt: put both the alphabet soup and the tomato sauce in the basket
+    model: [lerobot/smolvla_libero, lerobot/xvla-libero]
+    layout: [0, 1, 2, 3, 4]
+    max_steps: 800
+  - prompt: put both the alphabet soup and the tomato sauce in the basket
+    model: lerobot/smolvla_base      # one try, to complete the side-by-side
+    max_steps: 800
