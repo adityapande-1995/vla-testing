@@ -9,7 +9,7 @@ remote:                # ignored when mode is local
 
 # Defaults. Any of these can also be set on a single run below.
 model: lerobot/smolvla_libero   # Hugging Face name, or name@revision
-scene: turn on the stove        # see all with: ./vla --list
+scene: turn on the stove        # see all with: ./vla list
 layout: 0              # which saved starting layout of the objects
 seed: 0                # change it to get a different attempt
 reset: true            # false = carry on from where the previous run left the scene

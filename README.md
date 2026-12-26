@@ -2,10 +2,12 @@
 
 Prompt a simulated robot arm (SmolVLA in the LIBERO simulator) on a Colab GPU and get a video back.
 
-    ./vla experiment.yaml                 # run everything in a config file
-    ./vla "put the bowl on the plate"     # one prompt
-    ./vla --list                          # available scenes
-    ./vla --stop                          # turn off a GPU left on with keep / --keep
+    ./vla experiment.yaml     # run everything in the file
+    ./vla list                # available scenes
+    ./vla stop                # turn off a Colab GPU left on with keep: true
+
+All settings live in the YAML file; there are no flags. `experiment.yaml` explains each one. Copy it to make
+your own experiments.
 
 ## Local mode: on a machine with its own GPU
 
@@ -13,14 +15,15 @@ Linux with an NVIDIA GPU, `git` and `uv`. No Colab CLI needed:
 
     git clone <this repo> && cd colab-robots
     ./setup.sh                            # once, installs into .vla/
-    ./vla experiment.yaml --mode local
+    # set mode: local in experiment.yaml, then:
+    ./vla experiment.yaml
 
-Or set `mode: local` in the file. The `remote` block is then ignored, and nothing turns the machine off for you.
+In local mode the `remote` block is ignored, and nothing turns the machine off for you.
 
 ## Remote mode (default): from your laptop, on Colab
 
 Needs [`uv`](https://docs.astral.sh/uv/) and the `colab` CLI, signed in. Runs use Colab credits. The GPU is
-turned off after each run unless `keep` is set; if the terminal closes mid-run, use `./vla --stop`.
+turned off after each run unless `keep` is set; if the terminal closes mid-run, use `./vla stop`.
 
 | File | |
 |---|---|

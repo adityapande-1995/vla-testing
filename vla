@@ -5,14 +5,11 @@
 # ///
 """Prompt a simulated robot and get a video back.
 
-  ./vla experiment.yaml                 run everything in a config file
-  ./vla experiment.yaml --mode local    same, but on this machine (Linux + NVIDIA GPU)
-  ./vla "put the bowl on the plate"
-  ./vla "put the bowl on the plate" --scene "turn on the stove"
-  ./vla --list          show scenes
-  ./vla --stop          shut down a remote GPU left on with keep
+  ./vla experiment.yaml   run everything in the file; all settings live there
+  ./vla list              show scenes
+  ./vla stop              shut down a Colab GPU left on with keep: true
 """
-import argparse, json, os, re, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 from pathlib import Path
 
 import yaml
@@ -67,7 +64,7 @@ class Colab:
     def fetch(self, name):
         self.cli("download", "-s", self.session, f"{self.out}/{name}", str(VIDEOS / name))
     def finish(self):
-        if self.keep: print("GPU left ON. Stop it with: ./vla --stop")
+        if self.keep: print("GPU left ON. Stop it with: ./vla stop")
         else: self.stop()
     def stop(self):
         self.cli("stop", "-s", self.session)
@@ -75,9 +72,9 @@ class Colab:
 
 REMOTES = {"colab": Colab}
 
-def pick_place(config, args):
-    """Choose where to run from the file's `mode` and `remote`, with command-line flags winning."""
-    mode = args.mode or config.get("mode", "remote")
+def pick_place(config):
+    """Choose where to run from the file's `mode` and `remote`."""
+    mode = config.get("mode", "remote")
     if mode not in ("local", "remote"): sys.exit(f"mode must be local or remote, got {mode!r}")
     opts = config.get("remote") or {}
     if not isinstance(opts, dict): sys.exit("remote must be a block with settings like 'type: colab'")
@@ -89,8 +86,6 @@ def pick_place(config, args):
     for k, v in opts.items():
         if type(v) is not type(allowed[k]): sys.exit(f"remote: {k} should look like {allowed[k]!r}, got {v!r}")
     if mode == "local": return Local()
-    if args.gpu: opts["gpu"] = args.gpu
-    if args.keep: opts["keep"] = True
     return REMOTES[kind]({**allowed, **opts})
 
 def check(out, marker):
@@ -139,7 +134,7 @@ def prepare(runs, suites):
         if not r["reset"] and not prev: sys.exit("run 1: reset can't be false, there is no earlier run to continue from")
         if not r["scene"]:
             r["scene"] = prev["scene"] if not r["reset"] else r["prompt"] if r["prompt"] in suites else "turn on the stove"
-        if r["scene"] not in suites: sys.exit(f"run {i}: unknown scene {r['scene']!r}, see ./vla --list")
+        if r["scene"] not in suites: sys.exit(f"run {i}: unknown scene {r['scene']!r}, see ./vla list")
         if not r["reset"] and r["scene"] != prev["scene"]:
             sys.exit(f"run {i}: reset: false needs the same scene as the run before it")
         r["max_steps"] = r["max_steps"] or {"libero_goal": 300, "libero_10": 520}.get(suites[r["scene"]], 280)
@@ -170,33 +165,21 @@ def run_group(place, group, suite):
     return failed
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("prompt", nargs="?", help="a prompt, or a .yaml file")
-    p.add_argument("--mode", choices=["local", "remote"], help="run here or on a remote GPU (default: remote)")
-    p.add_argument("--gpu", help="remote GPU type (default: T4)")
-    p.add_argument("--keep", action="store_true", help="leave the remote GPU on afterwards (costs credits)")
-    p.add_argument("--scene", help="single prompt only: a scene from --list")
-    p.add_argument("--model", help="single prompt only: a model on Hugging Face")
-    p.add_argument("--layout", type=int, help="single prompt only: starting layout of the objects")
-    p.add_argument("--list", action="store_true")
-    p.add_argument("--stop", action="store_true")
-    a = p.parse_args()
-
+    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        sys.exit(0 if len(sys.argv) == 2 else 2)
+    arg = sys.argv[1]
     scenes = [l.split("\t") for l in (HERE / "scenes.tsv").read_text().splitlines()]
-    if a.list:
+    if arg == "list":
         for suite, name in scenes: print(f"{suite:15} {name}")
         return
-    if a.stop: return Colab(Colab.OPTIONS).stop()
-    if not a.prompt: p.error('give a prompt or a .yaml file, e.g. ./vla "turn on the stove"')
-    config = {}
-    if a.prompt.endswith((".yaml", ".yml")):
-        if a.scene or a.model or a.layout is not None: p.error("set scene, model and layout inside the file")
-        config, runs = load_yaml(a.prompt)
-    else:
-        runs = [{"prompt": a.prompt, "scene": a.scene, "model": a.model, "layout": a.layout}]
+    if arg == "stop": return Colab(Colab.OPTIONS).stop()
+    if not arg.endswith((".yaml", ".yml")): sys.exit(f"{arg!r} is not a .yaml file. Put prompts and settings in one, see experiment.yaml")
+    if not Path(arg).is_file(): sys.exit(f"no such file: {arg}")
+    config, runs = load_yaml(arg)
     suites = {n: s for s, n in scenes}
     groups = prepare(runs, suites)  # checks everything before renting a GPU
-    place = pick_place(config, a)
+    place = pick_place(config)
     VIDEOS.mkdir(exist_ok=True)
     print(f"{len(runs)} run(s) on {place.label}", flush=True)
     failed = 0
