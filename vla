@@ -1,0 +1,185 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["pyyaml"]
+# ///
+"""Prompt a simulated robot on a Colab GPU and get a video back.
+
+  ./vla experiment.yaml                 run everything in a config file
+  ./vla "put the bowl on the plate"
+  ./vla "put the bowl on the plate" --scene "turn on the stove"
+  ./vla --list          show scenes
+  ./vla --stop          shut down a GPU left on with --keep
+"""
+import argparse, json, re, subprocess, sys, time
+from pathlib import Path
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+S = "vla-cli"  # our own session name, so we never touch other Colab sessions
+SETUP = r"""
+set -e
+if [ -f /content/.vla_ready ]; then echo SETUP_OK; exit 0; fi
+nvidia-smi -L
+apt-get update -qq
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libegl1-mesa-dev libgles2-mesa-dev libosmesa6-dev cmake build-essential > /dev/null
+git clone -q https://github.com/huggingface/lerobot.git /content/lerobot
+cd /content/lerobot
+git checkout -q 9f4476652dc4371618fcbe1607620e2e3b9e46a2
+uv venv -q --python 3.12 /content/venv
+PY=/content/venv/bin/python
+uv pip install -q --python $PY --no-deps -r /content/requirements.lock.txt
+uv pip install -q --python $PY --no-deps --index-url https://download.pytorch.org/whl/cpu 'torchcodec==0.17.0+cpu'
+uv pip install -q --python $PY --no-deps -e .
+$PY -c "import torch; assert torch.cuda.is_available(), 'no GPU'"
+touch /content/.vla_ready
+echo SETUP_OK
+"""
+
+def colab(*args, stdin=None, timeout=120):
+    r = subprocess.run(["colab", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout + r.stderr
+
+def remote(cmd, marker, limit):
+    """Run a command on the VM; fail unless its output contains `marker`."""
+    code = ("import subprocess, os\n"
+            "r = subprocess.run(%r, stdin=subprocess.DEVNULL, capture_output=True, text=True, "
+            "env={**os.environ, 'MPLBACKEND': 'agg', 'MUJOCO_GL': 'egl'})\n"
+            "print(r.stdout[-6000:])\nif r.returncode: print(r.stderr[-3000:])\n" % (cmd,))
+    _, out = colab("exec", "-s", S, "--timeout", str(limit), stdin=code, timeout=limit + 60)
+    if marker not in out:
+        sys.exit("Failed on the VM:\n" + out[-3500:])
+    return out
+
+def running():
+    return f"[{S}]" in colab("sessions")[1]
+
+def stop():
+    colab("stop", "-s", S)
+    print("WARNING: GPU may still be on! Run: colab stop -s " + S if running() else "GPU is off.")
+
+# setting: (default, check, what it must be)
+whole = lambda lo: lambda v: type(v) is int and v >= lo
+yesno = lambda v: type(v) is bool
+PARAMS = {
+    "scene": (None, lambda v: isinstance(v, str), "text"),
+    "model": ("lerobot/smolvla_libero", lambda v: isinstance(v, str), "text"),
+    "layout": (0, whole(0), "a whole number, 0 or more"),
+    "seed": (0, whole(0), "a whole number, 0 or more"),
+    "max_steps": (None, whole(1), "a whole number, 1 or more"),
+    "reset": (True, yesno, "true or false"),
+    "stop_on_success": (None, yesno, "true or false"),
+    "replan_every": (None, whole(1), "a whole number, 1 or more"),
+    "denoise_steps": (None, whole(1), "a whole number, 1 or more"),
+    "video_fps": (20, whole(1), "a whole number, 1 or more"),
+}
+
+def load_yaml(path):
+    """Top-level settings are defaults; each entry in `runs` can override any of PARAMS."""
+    c = yaml.safe_load(Path(path).read_text())
+    if not isinstance(c, dict): sys.exit(f"{path}: expected settings like 'model: ...'")
+    top = {"gpu", "keep", "runs", *PARAMS}
+    if bad := set(c) - top: sys.exit(f"{path}: unknown setting(s) {sorted(bad)}; allowed: {sorted(top)}")
+    if not yesno(c.get("keep", False)): sys.exit(f"{path}: keep must be true or false")
+    runs = []
+    for i, r in enumerate(c.get("runs") or [], 1):
+        r = {"prompt": r} if isinstance(r, str) else r
+        if not isinstance(r, dict) or not isinstance(r.get("prompt"), str): sys.exit(f"{path}: run {i} needs a prompt")
+        if bad := set(r) - {"prompt", *PARAMS}: sys.exit(f"{path}: run {i} has unknown setting(s) {sorted(bad)}")
+        runs.append({**{k: c[k] for k in PARAMS if k in c}, **r})
+    if not runs: sys.exit(f"{path}: add at least one prompt under 'runs'")
+    return c, runs
+
+def prepare(runs, suites):
+    """Fill in defaults, check every setting, and group runs that share one continuing scene."""
+    groups = []
+    for i, r in enumerate(runs, 1):
+        for k, (default, ok, must) in PARAMS.items():
+            if r.get(k) is None: r[k] = default
+            elif not ok(r[k]): sys.exit(f"run {i}: {k} must be {must}, got {r[k]!r}")
+        prev = runs[i - 2] if i > 1 else None
+        if not r["reset"] and not prev: sys.exit("run 1: reset can't be false, there is no earlier run to continue from")
+        if not r["scene"]:
+            r["scene"] = prev["scene"] if not r["reset"] else r["prompt"] if r["prompt"] in suites else "turn on the stove"
+        if r["scene"] not in suites: sys.exit(f"run {i}: unknown scene {r['scene']!r}, see ./vla --list")
+        if not r["reset"] and r["scene"] != prev["scene"]:
+            sys.exit(f"run {i}: reset: false needs the same scene as the run before it")
+        r["max_steps"] = r["max_steps"] or {"libero_goal": 300, "libero_10": 520}.get(suites[r["scene"]], 280)
+        # In a continued scene the goal may already be met, which would end the run at once.
+        if r["stop_on_success"] is None: r["stop_on_success"] = r["reset"]
+        r["name"] = time.strftime("%m%d-%H%M%S-") + f"{i:02d}_" + re.sub(r"\W+", "_", r["prompt"].lower()).strip("_")[:50]
+        if r["reset"]: groups.append([])
+        groups[-1].append(r)
+    return groups
+
+def run_group(group, suite):
+    limit = 600 + 2 * sum(r["max_steps"] for r in group)
+    out = remote(["/content/venv/bin/python", "/content/prompt_vla.py", "--suite", suite, "--out", "/content/demo",
+                  "--jobs", json.dumps(group)], "RESULT {", limit)
+    results = {x["name"]: x for x in map(json.loads, re.findall(r"RESULT (\{.*\})", out))}
+    failed = 0
+    for r in group:
+        print(f"\n  {r['prompt']}", flush=True)
+        video, res = HERE / "videos" / f"{r['name']}.mp4", results.get(r["name"])
+        if res: colab("download", "-s", S, f"/content/demo/{r['name']}.mp4", str(video))
+        if not res or not video.exists():
+            failed += 1
+            print("  FAILED: " + ("video did not download" if res else "did not finish\n" + out[-1500:]), flush=True)
+            continue
+        print(f"  scene's own goal reached: {res['scene_goal_reached']}\n  video: {video}", flush=True)
+        with open(HERE / "videos" / "results.jsonl", "a") as f: f.write(json.dumps({**r, **res}) + "\n")
+        if sys.platform == "darwin": subprocess.run(["open", str(video)])
+    return failed
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("prompt", nargs="?", help="a prompt, or a .yaml file")
+    p.add_argument("--scene", help="a scene from --list (default: the one named like the prompt, else 'turn on the stove')")
+    p.add_argument("--model", default="lerobot/smolvla_libero", help="a SmolVLA checkpoint trained on LIBERO")
+    p.add_argument("--gpu", default="T4")
+    p.add_argument("--layout", type=int, default=0, help="which starting layout of the objects")
+    p.add_argument("--keep", action="store_true", help="leave the GPU on for the next prompt (costs credits)")
+    p.add_argument("--list", action="store_true")
+    p.add_argument("--stop", action="store_true")
+    a = p.parse_args()
+
+    scenes = [l.split("\t") for l in (HERE / "scenes.tsv").read_text().splitlines()]
+    if a.list:
+        for suite, name in scenes: print(f"{suite:15} {name}")
+        return
+    if a.stop: return stop()
+    if not a.prompt: p.error("give a prompt, e.g. ./vla \"turn on the stove\"")
+    if a.prompt.endswith((".yaml", ".yml")):
+        c, runs = load_yaml(a.prompt)
+        a.gpu, a.keep = c.get("gpu", a.gpu), a.keep or c.get("keep", False)
+    else:
+        runs = [{"prompt": a.prompt, "scene": a.scene, "model": a.model, "layout": a.layout}]
+    suites = {n: s for s, n in scenes}
+    groups = prepare(runs, suites)  # checks everything before renting a GPU
+    (HERE / "videos").mkdir(exist_ok=True)
+    print(f"{len(runs)} run(s) on {a.gpu}", flush=True)
+    failed = 0
+    try:
+        if not running():
+            print(f"starting {a.gpu}...", flush=True)
+            _, out = colab("new", "-s", S, "--gpu", a.gpu, timeout=300)
+            if "READY" not in out: sys.exit("Could not start the GPU:\n" + out[-1500:])
+        for f in ("requirements.lock.txt", "prompt_vla.py"):
+            _, out = colab("upload", "-s", S, str(HERE / f), f"/content/{f}")
+            if "Uploaded" not in out: sys.exit("Upload failed:\n" + out[-1500:])
+        print("setting up (a few minutes on a new GPU)...", flush=True)
+        remote(["bash", "-c", SETUP], "SETUP_OK", 900)
+        for n, g in enumerate(groups, 1):
+            print(f"\n[{n}/{len(groups)}] {g[0]['scene']} | {', '.join(dict.fromkeys(r['model'] for r in g))}", flush=True)
+            try: failed += run_group(g, suites[g[0]["scene"]])
+            except (SystemExit, Exception) as e:  # one bad group should not lose the others
+                failed += len(g)
+                print(f"  FAILED: {e}", flush=True)
+    finally:
+        if a.keep: print("GPU left ON. Stop it with: ./vla --stop")
+        else: stop()
+    if failed: sys.exit(f"{failed} of {len(runs)} run(s) failed")
+
+if __name__ == "__main__":
+    main()
