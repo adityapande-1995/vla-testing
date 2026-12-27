@@ -1,4 +1,4 @@
-# colab-robots
+# vla-testing
 
 Prompt a simulated robot arm in plain English, run it on a Google Colab GPU from your terminal, and get a video
 back. Change one line to swap the AI model, and compare models side by side.
