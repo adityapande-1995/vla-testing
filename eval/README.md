@@ -48,6 +48,12 @@ See [`experiment.yaml`](experiment.yaml) for every setting. Results go to `video
 **Have your own Linux machine with an NVIDIA GPU?** Set `mode: local` in the YAML file. This mode hasn't been
 tried on a real machine yet.
 
+## Requirements
+
+- **On your computer:** `uv`, `ffmpeg` and the `colab` CLI.
+- **On the GPU machine, installed by `setup.sh`:** Python 3.12, LeRobot 0.7.2, MuJoCo, robosuite, LIBERO, PyTorch and
+  Transformers. Exact versions are in [`requirements.lock.txt`](requirements.lock.txt).
+
 ## How it works
 
 `vla` sets up the machine with `setup.sh` and runs `prompt_vla.py` there. That script loops: camera images and your

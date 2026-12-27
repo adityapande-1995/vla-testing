@@ -38,14 +38,14 @@ def build(ball, dist=2.0, height=1.8):
         if x.name.endswith("marker"): x.rgba = [0,0,0,0]
     b = w.add_body(name="ball", pos=[.5,0,1]); b.add_freejoint()
     b.add_geom(name="ball", type=GT.mjGEOM_SPHERE, size=[r,0,0], mass=mass, rgba=[.95,.45,.1,1], solref=[-6000,-12], condim=4)
-    orange = [.95,.25,.1,1]
+    orange = [.95,.25,.1,1]; w = w.add_body(name="hoop", pos=[dist,0,0])   # its own body, so it can be moved
     for i in range(24):
         a, c = 2*np.pi*i/24, 2*np.pi*(i+1)/24
         w.add_geom(type=GT.mjGEOM_CAPSULE, size=[.009,0,0], rgba=orange,
-                   fromto=[dist+RIM*np.cos(a),RIM*np.sin(a),height,dist+RIM*np.cos(c),RIM*np.sin(c),height])
-    w.add_geom(type=GT.mjGEOM_BOX, size=[.015,.55,.35], pos=[dist+RIM+.12,0,height+.28], rgba=[.95,.95,.98,.75])
-    w.add_geom(type=GT.mjGEOM_BOX, size=[.05,.03,.01], pos=[dist+RIM+.055,0,height], rgba=orange)
-    w.add_geom(type=GT.mjGEOM_CYLINDER, size=[.05,height/2,0], pos=[dist+RIM+.3,0,height/2], rgba=[.3,.3,.35,1])
+                   fromto=[RIM*np.cos(a),RIM*np.sin(a),height,RIM*np.cos(c),RIM*np.sin(c),height])
+    w.add_geom(type=GT.mjGEOM_BOX, size=[.015,.55,.35], pos=[RIM+.12,0,height+.28], rgba=[.95,.95,.98,.75])
+    w.add_geom(type=GT.mjGEOM_BOX, size=[.05,.03,.01], pos=[RIM+.055,0,height], rgba=orange)
+    w.add_geom(type=GT.mjGEOM_CYLINDER, size=[.05,height/2,0], pos=[RIM+.3,0,height/2], rgba=[.3,.3,.35,1])
     e = s.add_equality(type=mujoco.mjtEq.mjEQ_WELD, objtype=mujoco.mjtObj.mjOBJ_BODY, name1="right_rubber_hand", name2="ball", solref=[.005,1])
     for n in ("right_rubber_hand","right_wrist_yaw_link","right_wrist_pitch_link"): s.add_exclude(bodyname1=n, bodyname2="ball")
     m = s.compile(); m.opt.timestep = DT; m.vis.global_.offwidth, m.vis.global_.offheight = 960, 720
@@ -60,6 +60,10 @@ class Sim:
         j = m.actuator_trnid[:29,0]; self.qa, self.va, self.rng = m.jnt_qposadr[j], m.jnt_dofadr[j], m.jnt_range[j]
         self.hand = m.body("right_rubber_hand").id; self.ball = m.body("ball").id
         fj = m.body_jntadr[self.ball]; self.bq, self.bv = m.jnt_qposadr[fj], m.jnt_dofadr[fj]; self.lim = m.actuator_ctrlrange[:29,1]
+    def place(self, dist, side):
+        """Move the hoop: distance in metres, angle to the side in radians. Returns its centre (x, y)."""
+        h = self.m.body("hoop").id; self.m.body_pos[h] = [dist*np.cos(side),dist*np.sin(side),0]
+        self.m.body_quat[h] = [np.cos(side/2),0,0,np.sin(side/2)]; return self.m.body_pos[h][:2].copy()
     def run(self, p, after=1.0, frame=None, hoop=None):
         m = self.m; s = mujoco.MjData(m); wind, end = np.clip(p[:7],*self.rng[R].T), np.clip(p[7:14],*self.rng[R].T)
         T, rel = np.clip(p[14],.06,.6), np.clip(p[15],.04,.6)
@@ -79,7 +83,7 @@ class Sim:
                 s.eq_active[0] = 0; out = {"pos":s.qpos[self.bq:self.bq+3].copy(),"vel":s.qvel[self.bv:self.bv+3].copy()}
             z0 = s.qpos[self.bq+2]; mujoco.mj_step(m, s)
             if out is None: peak = np.maximum(peak,np.abs(s.qvel[self.va][R]))
-            elif hoop and z0 >= hoop[1] > s.qpos[self.bq+2] and np.hypot(s.qpos[self.bq]-hoop[0],s.qpos[self.bq+1]) < RIM-.02: scored = True
+            elif hoop and z0 >= hoop[1] > s.qpos[self.bq+2] and np.hypot(*(s.qpos[self.bq:self.bq+2]-m.body('hoop').pos[:2])) < RIM-.02: scored = True
             if frame and k % 10 == 0: frame(s, t-SETTLE-rel)
         z = s.qpos[3:7]; up = 1-2*(z[1]**2+z[2]**2)
         out.update(upright=bool(s.qpos[2]>.6 and up>.85), drift=float(np.hypot(*s.qpos[:2])), scored=scored, peak=peak); return out

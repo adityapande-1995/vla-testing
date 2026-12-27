@@ -9,6 +9,30 @@ Experiments with robots and AI in simulation.
 
 | Comparing models | Basketball |
 |---|---|
-| ![Three models trying to put two cans in a basket](eval/docs/highlights.gif) | ![A humanoid robot shooting hoops](RL/basketball/docs/first_shots.gif) |
+| ![Three models trying to put two cans in a basket](eval/docs/highlights.gif) | ![A humanoid robot learning to shoot hoops](RL/basketball/docs/learning.gif) |
+
+## Requirements
+
+You install these yourself:
+
+| | `eval` | `RL` |
+|---|---|---|
+| [`uv`](https://docs.astral.sh/uv/) (Python and packages) | yes | yes |
+| [`ffmpeg`](https://ffmpeg.org) (videos) | yes | yes |
+| [`colab` CLI](https://github.com/googlecolab/google-colab-cli), signed in | yes, to use Colab | no |
+| GPU | a Colab one, or your own Linux machine with NVIDIA | no |
+
+The rest is installed for you on the first run:
+
+| | What it does | Used by |
+|---|---|---|
+| [MuJoCo](https://github.com/google-deepmind/mujoco) | physics simulator | both |
+| [LeRobot](https://github.com/huggingface/lerobot) | runs the robot AI models | `eval` |
+| [LIBERO](https://libero-project.github.io) and [robosuite](https://robosuite.ai) | robot arm, scenes and tasks | `eval` |
+| [PyTorch](https://pytorch.org) | runs and trains neural networks | both |
+| [ONNX Runtime](https://onnxruntime.ai) | runs the humanoid's balance controller | `RL` |
+
+Model weights and robot files download from [Hugging Face](https://huggingface.co). No account is needed for the
+ones used here.
 
 Each folder has its own README with results and how to run it.
