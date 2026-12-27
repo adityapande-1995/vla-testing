@@ -9,7 +9,7 @@ Experiments with robots and AI in simulation.
 
 | Comparing models | Basketball |
 |---|---|
-| ![Three models trying to put two cans in a basket](eval/docs/highlights.gif) | ![A humanoid robot learning to shoot hoops](RL/basketball/docs/wholebody.gif) |
+| ![Three models trying to put two cans in a basket](eval/docs/highlights.gif) | ![A humanoid robot learning to shoot hoops](RL/basketball/docs/form.gif) |
 
 ## Requirements
 
