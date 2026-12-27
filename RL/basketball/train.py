@@ -20,8 +20,10 @@ from throw import G, MEAN, RIM, STD, Sim
 
 BALL, HEIGHT = "full", 3.05
 NEAR, FAR, SIDE = 2.0, 4.0, np.radians(15)   # practice area: distance (m) and angle to the side
-WORKERS = 6
+WORKERS = int(os.environ.get("WORKERS", 6))
 FINE = float(os.environ.get("FINE", 0))      # extra reward for landing within about 10 cm
+
+ARC = float(os.environ.get("ARC", 0))        # extra reward for a high arc: ball dropping in at 35 (none) to 50 degrees (full)
 
 def spots(rng, n): return np.stack([rng.uniform(NEAR,FAR,n), rng.uniform(-SIDE,SIDE,n)],1)
 def features(c): return np.stack([(c[:,0]-3)/1, c[:,1]/SIDE],1).astype(np.float32)
@@ -31,21 +33,31 @@ def init():
     S = Sim(BALL, 60., HEIGHT)   # hoop far away: practice throws are scored from the ball's flight
     KP, MASS, INERTIA = throw.KP.copy(), S.m.body_mass[S.ball], S.m.body_inertia[S.ball].copy()
 
-def shoot(a):
-    """One throw with small random errors. Returns reward, miss distance (m), clean basket, upright."""
-    p, dist, side, seed = a; rng = np.random.default_rng(seed); q = p.copy()
-    q[15] += rng.normal(0,.004); q[:14] += rng.normal(0,.01,14); throw.KP = KP*rng.uniform(.97,1.03)
-    f = rng.uniform(.97,1.03); S.m.body_mass[S.ball], S.m.body_inertia[S.ball] = MASS*f, INERTIA*f
-    o = S.run(q, .9); x, v = o["pos"], o["vel"]; hoop = np.array([dist*np.cos(side), dist*np.sin(side)])
+LATE = np.arange(-5,6)*throw.DT                       # release up to 10 ms early or late
+ODDS = np.exp(-(LATE/.004)**2/2); ODDS /= ODDS.sum()  # typical timing error: 4 ms
+
+def flight(x, v, hoop):
+    """Where a ball released at x with velocity v comes down. Returns reward, miss distance (m), clean basket."""
     disc = v[2]**2-2*G*(HEIGHT-x[2])
     if disc <= 0:                                   # never reaches hoop height: reward throwing up and towards it
-        top = x[2]+max(v[2],0)**2/(2*G); miss = 3+(HEIGHT-top); clean = False
+        top = x[2]+max(v[2],0)**2/(2*G); miss = 3+(HEIGHT-top); clean = False; drop = 0
     else:
         t = (v[2]+np.sqrt(disc))/G; miss = float(np.hypot(*(x[:2]+v[:2]*t-hoop)))
         steep = np.sqrt(disc)/np.hypot(np.hypot(*v[:2]),np.sqrt(disc))      # a shallow ball sees a narrower hoop
-        clean = miss < RIM*steep-throw.BALLS[BALL][0] if steep*RIM > throw.BALLS[BALL][0] else False
-    r = -min(miss,6)/2 + np.exp(-(miss/.25)**2) + FINE*np.exp(-(miss/.1)**2) + 1.0*clean - 2.0*(not o["upright"])
-    return r, miss, clean, o["upright"]
+        drop = np.degrees(np.arcsin(steep)); clean = miss < RIM*steep-throw.BALLS[BALL][0]
+    r = -min(miss,6)/2 + np.exp(-(miss/.25)**2) + FINE*np.exp(-(miss/.1)**2) + ARC*np.clip((drop-35)/15,0,1)*np.exp(-(miss/.4)**2) + 1.0*clean
+    return r, miss, clean, drop
+
+def shoot(a):
+    """One throw with small random errors, averaged over releasing a little early or late.
+    Returns reward, miss (m), clean basket, drop angle (degrees), upright."""
+    p, dist, side, seed = a; rng = np.random.default_rng(seed); q = p.copy()
+    q[:14] += rng.normal(0,.01,14); throw.KP = KP*rng.uniform(.97,1.03)
+    f = rng.uniform(.97,1.03); S.m.body_mass[S.ball], S.m.body_inertia[S.ball] = MASS*f, INERTIA*f
+    q[15] = np.clip(q[15],.06,.58)+LATE[-1]         # hold on to the latest release; earlier ones are read off the same swing
+    o = S.run(q, .9); hoop = np.array([dist*np.cos(side), dist*np.sin(side)])
+    r, miss, clean, drop = ODDS@np.array([flight(x,v,hoop) for x,v in o["held"]],float)
+    return r-2.0*(not o["upright"]), miss, clean, drop, o["upright"]
 
 def nets():
     import torch, torch.nn as nn
@@ -58,7 +70,7 @@ def nets():
 def train(run, secs, n=384, start=None):
     torch, pi, vf, logstd = nets(); base = 0
     if start:
-        d = torch.load(start); pi.load_state_dict(d["pi"]); base = d["shots"]; logstd.data.copy_(d.get("logstd",torch.full((16,),-3.)))
+        d = torch.load(start); pi.load_state_dict(d["pi"]); base = d["shots"]; logstd.data.copy_(d.get("logstd",torch.full((16,),-3.)).clamp(min=-3.))
         if "vf" in d: vf.load_state_dict(d["vf"])
     run.mkdir(parents=True, exist_ok=True); rng = np.random.default_rng(0)
     opt = torch.optim.Adam([{"params":[*pi.parameters()],"lr":1e-4 if start else 1e-3},{"params":[*vf.parameters()],"lr":3e-3},{"params":[logstd],"lr":5e-3}])
@@ -82,7 +94,7 @@ def train(run, secs, n=384, start=None):
                 with torch.no_grad():
                     d = torch.distributions.Normal(pi(f),logstd.exp()); lr = d.log_prob(a).sum(1)-lp0
                     if (lr.exp()-1-lr).mean() > .05: break
-            row = dict(round=k,shots=base+k*n,reward=out[:,0].mean(),miss=float(np.median(out[:,1])),clean=out[:,2].mean(),upright=out[:,3].mean(),explore=logstd.exp().mean().item(),secs=time.time()-t0)
+            row = dict(round=k,shots=base+k*n,reward=out[:,0].mean(),miss=float(np.median(out[:,1])),clean=out[:,2].mean(),drop=np.median(out[:,3]),upright=out[:,4].mean(),explore=logstd.exp().mean().item(),secs=time.time()-t0)
             log.write(json.dumps(row)+"\n"); log.flush()
             if k % 5 == 0: save(k,base+k*n)
         save(k,base+k*n)

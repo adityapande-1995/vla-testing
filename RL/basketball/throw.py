@@ -29,7 +29,7 @@ SETTLE = .9
 # 7 wind-up angles, 7 end angles (shoulder pitch/roll/yaw, elbow, wrist roll/pitch/yaw), swing time, release time
 MEAN = np.array([-2.6,-.2,0,-.4,0,0,0,  -1.5,-.2,0,1.3,0,0,0,  .20,.22]); STD = np.array([.6,.3,.6,.6,.7,.6,.6]*2+[.08,.08])
 
-def build(ball, dist=2.0, height=1.8):
+def build(ball, dist=2.0, height=1.8, tune=None):
     r, mass = BALLS[ball]
     root = snapshot_download("lerobot/unitree-g1-mujoco", revision="b00f8b114c3d5d98b44b7ad0285d631af73f4bc5",
                              allow_patterns=["assets/scene_29dof.xml","assets/g1_29dof_no_hand.xml","assets/meshes/*"])
@@ -48,6 +48,7 @@ def build(ball, dist=2.0, height=1.8):
     w.add_geom(type=GT.mjGEOM_CYLINDER, size=[.05,height/2,0], pos=[RIM+.3,0,height/2], rgba=[.3,.3,.35,1])
     e = s.add_equality(type=mujoco.mjtEq.mjEQ_WELD, objtype=mujoco.mjtObj.mjOBJ_BODY, name1="right_rubber_hand", name2="ball", solref=[.005,1])
     for n in ("right_rubber_hand","right_wrist_yaw_link","right_wrist_pitch_link"): s.add_exclude(bodyname1=n, bodyname2="ball")
+    if tune: tune(s)
     m = s.compile(); m.opt.timestep = DT; m.vis.global_.offwidth, m.vis.global_.offheight = 960, 720
     m.eq_data[0,:11] = [0,0,0, .11,.02+r,.01, 1,0,0,0, 1]  # anchor, ball centre in the hand's frame, rotation, torque scale
     return m
@@ -69,7 +70,7 @@ class Sim:
         T, rel = np.clip(p[14],.06,.6), np.clip(p[15],.04,.6)
         s.qpos[2], s.qpos[3] = .78, 1; s.qpos[self.qa] = Q0; mujoco.mj_forward(m, s)
         s.qpos[self.bq:self.bq+3] = s.xpos[self.hand] + s.xmat[self.hand].reshape(3,3)@m.eq_data[0][3:6]; s.qpos[self.bq+3:self.bq+7] = s.xquat[self.hand]
-        hist = deque([np.zeros(86,np.float32)]*6, maxlen=6); act = np.zeros(15,np.float32); tgt = Q0.copy(); out = None; scored = False; peak = np.zeros(7)
+        hist = deque([np.zeros(86,np.float32)]*6, maxlen=6); act = np.zeros(15,np.float32); tgt = Q0.copy(); out = None; scored = False; peak = np.zeros(7); held = deque(maxlen=11)
         for k in range(int((SETTLE+rel+after)/DT)):
             t = k*DT
             if k % 10 == 0:
@@ -79,6 +80,7 @@ class Sim:
             a = min(1,t/.6); tgt[R] = wind*(a*a*(3-2*a)) if t < SETTLE else wind+(end-wind)*min(1,(t-SETTLE)/T)
             v = s.qvel[self.va]; tau = np.clip(KP*(tgt-s.qpos[self.qa])-KD*v,-self.lim,self.lim)
             s.ctrl[:29] = np.where((np.abs(v)>VMAX)&(tau*v>0),0,tau)
+            if out is None: held.append((s.qpos[self.bq:self.bq+3].copy(),s.qvel[self.bv:self.bv+3].copy()))   # last 20 ms in the hand
             if out is None and t >= SETTLE+rel:
                 s.eq_active[0] = 0; out = {"pos":s.qpos[self.bq:self.bq+3].copy(),"vel":s.qvel[self.bv:self.bv+3].copy()}
             z0 = s.qpos[self.bq+2]; mujoco.mj_step(m, s)
@@ -86,7 +88,7 @@ class Sim:
             elif hoop and z0 >= hoop[1] > s.qpos[self.bq+2] and np.hypot(*(s.qpos[self.bq:self.bq+2]-m.body('hoop').pos[:2])) < RIM-.02: scored = True
             if frame and k % 10 == 0: frame(s, t-SETTLE-rel)
         z = s.qpos[3:7]; up = 1-2*(z[1]**2+z[2]**2)
-        out.update(upright=bool(s.qpos[2]>.6 and up>.85), drift=float(np.hypot(*s.qpos[:2])), scored=scored, peak=peak); return out
+        out.update(upright=bool(s.qpos[2]>.6 and up>.85), drift=float(np.hypot(*s.qpos[:2])), scored=scored, peak=peak, held=list(held)); return out
 
 def cost(o, mode, dist, height):
     x, v = o["pos"], o["vel"]; bad = 0 if o["upright"] else 6

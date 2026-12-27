@@ -2,14 +2,60 @@
 
 Can a Unitree G1 humanoid learn to shoot hoops, in simulation?
 
+![The whole-body robot falling over before practice, then missing, then scoring four times](docs/wholebody.gif)
+
+*From side, behind and close up: before practice, after about 0.2 and 0.9 million practice shots, and four spots after
+2.4 million.*
+
+There are two robots here, both tested from spots 2 to 4 m from a real-height hoop (3.05 m), up to 15 degrees to either
+side, with a full-size ball:
+
+| | Learns | Trained on | Scored | With small errors added |
+|---|---|---|---|---|
+| **Whole-body** | everything, including standing up | a Colab T4 GPU, about 1.5 hours | **100%** | **84%** |
+| Arm-only | one arm swing | a laptop, about 25 minutes | 95% | 30% |
+
+Each score is 240 shots, though not the same 240 for both. Neither robot fell over. The small errors are in release
+timing (about 4 ms), arm angles, motor strength and ball weight. That column is the better guide to real life.
+
+## The whole-body robot
+
+One neural network runs all 29 joints, 50 times a second. Nobody shows it how to stand or
+throw.
+
+| Practice shots (about) | Scored | With small errors | Stayed up |
+|---|---|---|---|
+| 0 | 0% | 0% | 0% |
+| 0.2 million | 0% | 2% | 100% |
+| 0.9 million | 59% | 25% | 100% |
+| **2.4 million** | **100%** | **84%** | **100%** |
+
+- **The policy** has about 223,000 parameters. It sees its joints, its balance, the ball and where the hoop is.
+- **The learning method** is PPO, with 4,096 simulated robots practising at once in
+  [MuJoCo Warp](https://github.com/google-deepmind/mujoco_warp).
+- **The reward** is for shots that land close to the hoop with a high arc, and for staying up. It loses points for
+  falling, jerky or forceful movement, and leaning the ball or its arms on its body.
+- **The tests** use ordinary MuJoCo with the robot's detailed shape, a solid hoop and limits on motor speed, which is
+  stricter than training. In a 40-shot check, every basket went in off the rim and none off the backboard.
+
+### What went wrong on the way
+
+- **It cheated.** The first version scored on every shot under the training rules by swinging the ball *through its own hips*, because the
+  simulator wasn't checking for that. Under the strict rules it scored 0%. Making the body solid fixed it.
+- **It leaned on its hip.** The next one braced the ball on its body, which only worked with the simplified body shape
+  used in training. Taking points off for touching fixed that.
+- **All the robots shot at the same moment**, so each learning step saw only one part of the throw and progress
+  stalled. Staggering them fixed it.
+- **Polishing made it worse.** Extra practice with less randomness brought shots closer on average, but flatter, and it
+  scored less. The version here is from before that.
+
+## The arm-only robot
+
 ![The robot before practice, partway and at the end, from the side and from behind](docs/learning.gif)
 
 *The same four spots before practice, after 17,280 shots and after 180,480. Top: side view. Bottom: from behind.*
 
-## Results
-
-After about 25 minutes of practice on a laptop, it scores **95%** of the time from spots it never practised: 2 to 4 m
-from a real-height hoop (3.05 m), up to 15 degrees to either side, with a full-size ball.
+After about 25 minutes of practice on a laptop, it scores **95%** of the time from spots it never practised.
 
 | Practice shots | Scored | Scored with small errors added |
 |---|---|---|
@@ -21,7 +67,7 @@ from a real-height hoop (3.05 m), up to 15 degrees to either side, with a full-s
 Each row is 240 shots, and it never fell over. The small errors are in release timing (about 4 ms), arm angles, motor
 strength and ball weight. That column is the better guide to real life.
 
-## How it learns
+### How it learns
 
 - **The policy** is a small neural network (about 5,400 parameters) written in PyTorch. It's told the distance and angle
   to the hoop, and picks 16 numbers that describe one throw: wind-up pose, end pose, swing time and release time.
@@ -32,14 +78,27 @@ strength and ball weight. That column is the better guide to real life.
 
 ## Next
 
-- **A higher arc.** Shots come down at about 38 degrees, and need at least 32 to go in without touching the rim. That
-  leaves little room for error.
-- **Human form.** Copy the style of a real jump shot from video.
+- **Human form.** It's a one-handed fling with both feet planted. Copy the style of a real jump shot from video.
+- **Longer range.** A three-pointer is 7.2 m.
 
 ## Run it
 
-Runs on a laptop, no GPU needed. You need [`uv`](https://docs.astral.sh/uv/), and `ffmpeg` for videos. MuJoCo, PyTorch,
+Testing, filming and the arm-only training run on a laptop. Whole-body training needs an NVIDIA GPU. You need [`uv`](https://docs.astral.sh/uv/), and `ffmpeg` for videos. MuJoCo, PyTorch,
 ONNX Runtime and the robot files install or download on the first run.
+
+Whole-body:
+
+```bash
+uv run wholebody.py film policies/wholebody/trained.pt shots.mp4         # film it from four spots
+uv run wholebody.py test policies/wholebody/trained.pt 240 777           # score it, about a minute
+uv run wholebody.py train runs/body 4320                                 # learn from scratch, on a GPU
+uv run wholebody.py train runs/more 4320 4096 runs/body/last.pt          # keep going from a saved robot
+```
+
+The trained robot came from three runs in a row, with the fixes above added along the way, so one run from scratch may
+turn out differently. Test several of the saved stages: the last isn't always the best.
+
+Arm-only:
 
 ```bash
 uv run train.py film policies learning.mp4                        # film the trained robot
@@ -69,10 +128,10 @@ uv run throw.py shot  full my_shot.json 3 3.05                              # se
 
 ## What's simplified
 
-- The robot makes one decision per shot. It doesn't correct the swing on the way, and it's told where the hoop is
-  instead of using a camera.
+- Both robots are told where the hoop is, instead of using a camera.
+- The arm-only robot makes one decision per shot and doesn't correct the swing on the way.
 - The ball is fixed to the hand until release, so there's no gripping.
-- Only the right arm throws. NVIDIA's GR00T balance controller runs the legs and waist.
+- The whole-body robot can choose when to let go, but always waits until 1.4 seconds, the latest it's allowed to.
 - Motors have torque and speed limits, but keep full torque until top speed. Real ones fade sooner, so a real G1
   would probably throw less hard.
 
