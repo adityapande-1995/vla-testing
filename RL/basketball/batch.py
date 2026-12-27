@@ -8,11 +8,13 @@
   uv run batch.py speed 1024 4096 ...   measure robot-steps per second for each number of robots
 """
 import sys, time
+import os
 import mujoco, mujoco_warp as mjw, numpy as np, torch, warp as wp
 import throw
 from throw import KD, KP, Q0
 
-DT, SUB = .004, 5          # physics step (s) and physics steps per decision: 50 decisions a second
+FINE = int(os.environ.get("FINE",1))      # 2 = half-size physics steps: slower, needed for very fast throws
+DT, SUB = .004/FINE, 5*FINE          # physics step (s) and physics steps per decision: 50 decisions a second
 
 def simplify(s):
     """Boxes instead of detailed shapes, and only what matters can touch: feet and floor, ball and body, arms and body, left and right.

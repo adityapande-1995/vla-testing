@@ -10,7 +10,7 @@
   uv run wholebody.py test  POLICY.pt [SHOTS] [SEED]                             score it in ordinary MuJoCo, with the real hoop
   uv run wholebody.py film  POLICY.pt VIDEO.mp4
 """
-import json, sys, time
+import json, os, sys, time
 from pathlib import Path
 import mujoco, numpy as np, torch, torch.nn as nn
 import throw
@@ -21,6 +21,13 @@ STEP, STEPS = .02, 120                    # seconds per decision, decisions per 
 FIRST, LAST = 25, 70                      # it may let go between 0.5 and 1.4 s; after that the ball is released anyway
 SCALE = np.array([.35]*12+[.25]*3+[.6]*14)  # how far (rad) an output of 1 moves each joint's target
 R0 = BALLS[BALL][0]; NOBS, NACT = 106, 30
+FORM = .08                                # points per decision for matching the form exactly
+REF = None                                # optional form to copy: joint angles for every decision, (STEPS+1, 29)
+CARE = np.array([.5]*12+[1.]*3+[1.]*7+[1.]*4+[.15]*3); CARE /= CARE.sum()   # how much each joint counts; the shooting wrist is freer
+
+def use_form(ref, first, last):
+    """Copy a form: outputs become corrections to it, and staying close to it earns points."""
+    global REF, FIRST, LAST; REF, FIRST, LAST = np.asarray(ref,np.float32), int(first), int(last)
 
 def observe(qpos, qvel, bq, bv, qa, va, act, k, held, hoop, q0):
     """What the policy sees, for n robots. Hoop position is relative to where the robot stands and faces."""
@@ -43,10 +50,11 @@ def flight(x, v, hoop):
 class Env:
     def __init__(self, n, dev, detailed=False):
         import batch, mujoco_warp as mjw, warp as wp
-        wp.config.quiet = True; self.detailed = detailed; self.b = B = batch.Detailed(n) if detailed else batch.Batch(n,dev); m = B.mj; self.n, self.dev = n, dev; T = lambda a: torch.tensor(np.asarray(a),dtype=torch.float32,device=dev)
+        wp.config.quiet = True; self.detailed = detailed; self.fine = batch.FINE; self.b = B = batch.Detailed(n) if detailed else batch.Batch(n,dev); m = B.mj; self.n, self.dev = n, dev; T = lambda a: torch.tensor(np.asarray(a),dtype=torch.float32,device=dev)
         j = m.actuator_trnid[:29,0]; L = lambda a: torch.tensor(np.asarray(a),dtype=torch.long,device=dev); self.qa, self.va = L(m.jnt_qposadr[j]), L(m.jnt_dofadr[j])
         self.ball = m.body("ball").id; f = m.body_jntadr[self.ball]; self.bq, self.bv = int(m.jnt_qposadr[f]), int(m.jnt_dofadr[f])
         self.lo, self.hi = T(m.jnt_range[j,0]), T(m.jnt_range[j,1]); self.q0, self.scale, self.vmax = T(Q0), T(SCALE), T(VMAX)
+        self.ref = T(REF if REF is not None else np.tile(Q0,(STEPS+1,1))); self.care = T(CARE)
         self.s0 = T(B.d0.qpos)
         if detailed: self.eq, self.warm, self.force = B.eq, torch.zeros(n,1), B.force
         else:
@@ -84,25 +92,29 @@ class Env:
         o, self.up = observe(self.b.qpos,self.b.qvel,self.bq,self.bv,self.qa,self.va,self.act,self.k,self.held,self.hoop,self.q0); return o
     def step(self, a):
         B = self.b; go = self.held & (((a[:,29] > 1.5) & (self.k >= FIRST)) | (self.k >= LAST)); q = B.qpos[:,self.qa]
-        tgt = torch.minimum(torch.maximum(self.q0+self.scale*a[:,:29],self.lo),self.hi)+self.off; ball = lambda: (B.qpos[:,self.bq:self.bq+3].clone(),B.qvel[:,self.bv:self.bv+3].clone())
-        path = [*self.path[-2:],ball()] if hasattr(self,"path") else [ball()]*3; tail = []; pen = 0
+        tgt = torch.minimum(torch.maximum(self.ref[(self.k+1).long().clamp(max=STEPS)]+self.scale*a[:,:29],self.lo),self.hi)+self.off; ball = lambda: (B.qpos[:,self.bq:self.bq+3].clone(),B.qvel[:,self.bv:self.bv+3].clone())
+        path = [ball()]; pen = 0
         for i in range(5):
-            q = B.qpos[:,self.qa]; B.ctrl[:,:29] = q+self.gain*(tgt-q); B.physics(); tail.append(ball())
-            if i == 1:                   # let go 8 ms into this decision, so 8 ms either side is known
-                path += tail; self.eq[go] = False
-        self.path = tail[2:4]            # states 8 and 4 ms before the next decision
+            for _ in range(self.fine): q = B.qpos[:,self.qa]; B.ctrl[:,:29] = q+self.gain*(tgt-q); B.physics()
+            if i < 4: path.append(ball())
+            if i == 3: self.eq[go] = False       # shots count as let go 8 ms after the decision, as in Player; held 8 ms longer here so both sides are known
         r, miss, clean, drop = flight(torch.stack([p for p,_ in path]),torch.stack([v for _,v in path]),self.hoop)
+        if REF is not None:          # a form should also let go high, above the head, on shots that land close
+            high = ((torch.stack([p[:,2] for p,_ in path])-1.15)/.35).clamp(0,1); r = r+1.25*high*(torch.exp(-(miss/.6)**2)+torch.exp(-(miss/.15)**2))
         w = torch.exp(-torch.tensor([2.,1.,0.,1.,2.],device=self.dev)**2/2); w = w/w.sum()
-        shot = {k:(w@v)[go] for k,v in dict(reward=r,miss=miss,clean=clean,drop=drop).items()}; shot["when"] = self.k[go]*STEP
+        shot = {k:(w@v)[go] for k,v in dict(reward=r,miss=miss,clean=clean,drop=drop).items()}; shot["when"] = self.k[go]*STEP; shot["high"] = path[2][0][go,2]
         self.held &= ~go; self.k += 1; self.free += (~self.held).float(); v = B.qvel[:,self.va]; q = B.qpos[:,self.qa]
         w_, x, y, z = B.qpos[:,3:7].unbind(1); up = 1-2*(x*x+y*y); bad = ~torch.isfinite(B.qpos).all(1)|~torch.isfinite(B.qvel).all(1)
         fell = (B.qpos[:,2] < .45)|(up < .6)|bad
+        to = self.hoop-B.qpos[:,:2]; face = ((1-2*(y*y+z*z))*to[:,0]+2*(x*y+w_*z)*to[:,1])/to.norm(dim=1).clamp(min=.1)      # 1 = facing the hoop, -1 = back turned
+        if REF is not None: fell = fell|(face < .5)       # turning more than 60 degrees away counts as a fall
         pen = .0006*(a-self.act).pow(2).sum(1)+3e-6*self.force[:,:29].pow(2).sum(1)+.02*(v.abs()-.8*self.vmax).clamp(min=0).pow(2).sum(1).clamp(max=50)
         touch = self.touches(); pen = pen+.06*touch.clamp(max=3)      # don't lean the ball or the arms on the body
-        calm = (self.free > 20).float()*(.03*(q-self.q0)[:,:15].pow(2).sum(1)+.02*B.qvel[:,:2].pow(2).sum(1))
-        rew = .06+.04*up-pen-calm; rew = rew.nan_to_num(0).clamp(-2,1); rew[go] += 3*shot["reward"].nan_to_num(-3)
+        ref = self.ref[self.k.long().clamp(max=STEPS)]; far = ((q-ref).pow(2)*self.care).sum(1)      # distance from the form
+        calm = (self.free > 20).float()*(.03*(q-ref)[:,:15].pow(2).sum(1)+.02*B.qvel[:,:2].pow(2).sum(1))
+        rew = .06+.04*up-pen-calm+(FORM*torch.exp(-far/.15)-.15*(.94-face).clamp(min=0) if REF is not None else 0); rew = rew.nan_to_num(0).clamp(-2,1); rew[go] += 3*shot["reward"].nan_to_num(-3)
         rew = rew-fell.float()*torch.where(self.held,15.,6.); done = fell|(self.k >= STEPS); self.act = a.clamp(-10,10).clone()
-        info = dict(shot, touch=(touch > 0).float(), fell=fell[done].float(), length=self.k[done]*STEP); self.reset(done); return rew, done, info
+        info = dict(shot, touch=(touch > 0).float(), form=far.sqrt(), turn=torch.rad2deg(torch.acos(face.clamp(-1,1))), fell=fell[done].float(), length=self.k[done]*STEP); self.reset(done); return rew, done, info
 
 class Policy(nn.Module):
     def __init__(self):
@@ -118,10 +130,15 @@ class Policy(nn.Module):
 def train(run, secs, n=4096, start=None, H=24, epochs=4, batches=6, detailed=False, polish=None):
     dev = "cuda:0" if torch.cuda.is_available() else "cpu"; torch.manual_seed(0); torch.set_float32_matmul_precision("high"); run.mkdir(parents=True,exist_ok=True)
     if detailed: dev = "cpu"; torch.set_num_threads(3)
+    if start and REF is None and "form" in (d := torch.load(start,map_location="cpu")): use_form(*d["form"])
     env = Env(n,dev,detailed); P = Policy().to(dev); P.load_state_dict(torch.load(start,map_location=dev)["model"]) if start else None
+    noise = float(os.environ.get("NOISE",0))         # optional: start again with this much random wobble
+    if noise: P.logstd.data[:] = np.log(noise)
+    elif REF is not None: P.logstd.data[:29] = P.logstd.data[:29].clamp(min=-1.); P.logstd.data[29] = 0.
+    warm = int(os.environ.get("WARM",0))             # optional: first updates that only retrain the value network, after a reward change
     if polish: P.logstd.data[:] = np.log(polish)      # final stage: little random wobble, small steps
-    low, bonus = (5e-6,0.) if polish else (5e-5,.002); lr = 2e-5 if polish else 1e-4 if start else 5e-4; opt = torch.optim.Adam(P.parameters(),lr=lr); log = open(run/"log.jsonl","w"); o = env.obs(); t0 = time.time(); it = 0; saved = 0; steps = 0
-    save = lambda name: torch.save(dict(model=P.state_dict(),steps=steps),run/name); save("0000.pt")
+    low, bonus = (5e-6,0.) if polish else (5e-5,.0005 if noise else .006 if REF is not None else .002); low = 3e-5 if warm else low; lr = 2e-5 if polish else 1e-4 if start else 5e-4; opt = torch.optim.Adam(P.parameters(),lr=lr); log = open(run/"log.jsonl","w"); o = env.obs(); t0 = time.time(); it = 0; saved = 0; steps = 0
+    save = lambda name: torch.save(dict(model=P.state_dict(),steps=steps,**(dict(form=(REF.tolist(),FIRST,LAST)) if REF is not None else {})),run/name); save("0000.pt")
     with torch.no_grad():                # stagger the robots, so every update sees every part of the throw
         turn = torch.arange(n,device=dev) % STEPS
         for k in range(STEPS): env.step(P.pi(P.norm(env.obs().nan_to_num(0)))); env.reset(turn == k)
@@ -137,17 +154,20 @@ def train(run, secs, n=4096, start=None, H=24, epochs=4, batches=6, detailed=Fal
             for h in reversed(range(H)):
                 delta = R[h]+.99*nxt*(1-D[h])-V[h]; adv = delta+.99*.95*(1-D[h])*adv; G_[h] = adv; nxt = V[h]
             O,A,L,V,AD = (torch.cat(z) for z in (O,A,L,V,G_)); RET = AD+V; AD = (AD-AD.mean())/(AD.std()+1e-6)
+        if warm: lr = 3e-4 if it < warm else 1e-5 if it == warm else lr
+        for g in opt.param_groups: g["lr"] = lr
         for _ in range(epochs):
             for i in torch.randperm(len(O),device=dev).chunk(batches):
                 mu = P.pi(O[i]); lp = (-((A[i]-mu)/P.logstd.exp())**2/2-P.logstd).sum(1); lr_ = lp-L[i]; ratio = lr_.exp(); v = P.vf(O[i])[:,0]
                 vl = torch.max((v-RET[i])**2,(V[i]+(v-V[i]).clamp(-1,1)-RET[i])**2).mean()
                 loss = -torch.min(ratio*AD[i],ratio.clamp(.8,1.2)*AD[i]).mean()+.5*vl-bonus*P.logstd.sum()
+                if it < warm: loss = .5*vl
                 opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(P.parameters(),1.); opt.step(); kl = (ratio-1-lr_).mean().item()
-                lr = max(lr/1.5,low) if kl > .025 else min(lr*1.5,1e-3) if kl < .008 else lr
+                if it >= warm: lr = max(lr/1.5,low) if kl > .025 else min(lr*1.5,1e-3) if kl < .008 else lr
                 for g in opt.param_groups: g["lr"] = lr
             P.logstd.data.clamp_(-3,.3)
         it += 1; steps += n*H; m = lambda k,f=torch.mean: float(f(torch.cat(I[k]))) if k in I and sum(map(len,I[k])) else float("nan")
-        row = dict(it=it,steps=steps,secs=time.time()-t0,reward=torch.stack(R).mean().item(),miss=m("miss",torch.median),clean=m("clean"),drop=m("drop",torch.median),when=m("when"),fell=m("fell"),touch=m("touch"),length=m("length"),std=P.logstd.exp().mean().item(),lr=lr)
+        row = dict(it=it,steps=steps,secs=time.time()-t0,reward=torch.stack(R).mean().item(),miss=m("miss",torch.median),clean=m("clean"),drop=m("drop",torch.median),when=m("when"),fell=m("fell"),touch=m("touch"),form=m("form"),turn=m("turn"),high=m("high"),length=m("length"),std=P.logstd.exp().mean().item(),lr=lr)
         log.write(json.dumps(row)+"\n"); log.flush()
         if it % 25 == 1: print(" ".join(f"{k}={v:.3g}" for k,v in row.items()),flush=True)
         if time.time()-t0 > (saved+1)*secs/12: saved += 1; save(f"{saved:04d}.pt")
@@ -157,7 +177,7 @@ def train(run, secs, n=4096, start=None, H=24, epochs=4, batches=6, detailed=Fal
 class Player:
     """Plays a policy in ordinary MuJoCo: real hoop and backboard, motor speed limits, 2 ms physics."""
     def __init__(self, path):
-        self.P = Policy(); d = torch.load(path,map_location="cpu"); self.P.load_state_dict(d["model"]); self.steps = d["steps"]; torch.set_num_threads(1)
+        self.P = Policy(); d = torch.load(path,map_location="cpu"); self.P.load_state_dict(d["model"]); self.steps = d["steps"]; "form" in d and use_form(*d["form"]); torch.set_num_threads(1)
         self.S = throw.Sim(BALL,3.,HEIGHT); self.mass = self.S.m.body_mass[self.S.ball]; self.inertia = self.S.m.body_inertia[self.S.ball].copy()
     def run(self, dist, side, seed=None, frame=None, secs=3.6):
         S = self.S; m = S.m; hoop = S.place(dist,side); s = mujoco.MjData(m); r = np.random.default_rng(seed); noisy = seed is not None
@@ -170,7 +190,7 @@ class Player:
                 i = k//10; idle = i >= STEPS
                 if not idle:
                     with torch.no_grad(): o,_ = observe(t(s.qpos)[None],t(s.qvel)[None],S.bq,S.bv,torch.tensor(S.qa),torch.tensor(S.va),act,torch.tensor([float(i)]),torch.tensor([held]),t(hoop)[None],t(Q0)); a = self.P.pi(self.P.norm(o)); act = a.clamp(-10,10)
-                    tgt = np.clip(Q0+SCALE*a[0,:29].numpy(),*S.rng.T)+off
+                    tgt = np.clip((REF[min(i+1,STEPS)] if REF is not None else Q0)+SCALE*a[0,:29].numpy(),*S.rng.T)+off
                     if held and rel > 1e8 and ((a[0,29] > 1.5 and i >= FIRST) or i >= LAST): rel = k*.002+.008+late
                 else: s.qvel[:6] *= 0; s.qvel[S.va] *= 0      # attempt over: hold still while the ball lands
             v = s.qvel[S.va]; tau = np.clip(KP*gain*(tgt-s.qpos[S.qa])-KD*v,-S.lim,S.lim); s.ctrl[:29] = np.where((np.abs(v) > VMAX)&(tau*v > 0),0,tau)
@@ -205,6 +225,7 @@ def film(path, video, spots=((2.3,-10),(2.8,8),(3.3,-5),(3.8,12)), w=480, h=440)
 
 if __name__ == "__main__":
     a = sys.argv
+    if os.environ.get("FORM_FILE"): use_form(**np.load(os.environ["FORM_FILE"]))
     if a[1] == "train": train(Path(a[2]),float(a[3]),int(a[4]) if len(a) > 4 else 4096,a[5] if len(a) > 5 else None)
     elif a[1] == "polish": train(Path(a[2]),float(a[3]),int(a[4]),a[5],polish=.08)
     elif a[1] == "tune": train(Path(a[2]),float(a[3]),int(a[4]),a[5],detailed=True)
