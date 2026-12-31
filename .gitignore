@@ -7,3 +7,7 @@ __pycache__/
 .ipynb_checkpoints/
 .env
 .vla/
+.venv/
+# downloaded or worked out again on demand
+RL/racing/tracks/
+RL/racing/plans/

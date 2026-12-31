@@ -5,11 +5,11 @@ Experiments with robots and AI in simulation.
 | Folder | What's in it | Runs on |
 |---|---|---|
 | [`eval`](eval) | Give a robot arm a text prompt and compare how different AI models do | A Google Colab GPU, from your terminal |
-| [`RL`](RL) | Robots that learn by trial and error. First task: a humanoid shooting [basketball](RL/basketball) | A laptop. Whole-body training needs a GPU |
+| [`RL`](RL) | Robots and cars that learn by practising: a humanoid shooting [basketball](RL/basketball), and a car [racing](RL/racing) on real circuits | A laptop. Whole-body basketball training needs a GPU |
 
-| Comparing models | Basketball |
-|---|---|
-| ![Three models trying to put two cans in a basket](eval/docs/highlights.gif) | ![A humanoid robot learning to shoot hoops](RL/basketball/docs/form.gif) |
+| Comparing models | Basketball | Racing |
+|---|---|---|
+| ![Three models trying to put two cans in a basket](eval/docs/highlights.gif) | ![A humanoid robot learning to shoot hoops](RL/basketball/docs/form.gif) | ![A self-taught race car, a classical controller and the fastest possible lap at Suzuka](RL/racing/docs/race.gif) |
 
 ## Requirements
 
