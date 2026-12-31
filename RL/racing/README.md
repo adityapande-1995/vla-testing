@@ -2,14 +2,15 @@
 
 Can a car teach itself to lap a real circuit as fast as possible, in simulation?
 
-![An orange and a purple race car trade places round Suzuka and cross the line side by side, with a view from above and a graph of the gaps](docs/race.gif)
+![An orange race car stays just ahead of a purple one round Suzuka, with a view from above and a graph of the gaps](docs/race.gif)
 
 *Suzuka: the esses, the last chicane and the finish. **Orange** taught itself to drive. **Purple** is a classical controller
-(LQR). **Pale blue** is the fastest possible lap, worked out by calculation. Orange and purple finish level, at 120.42 s.
-Each drives its own lap; they are drawn together to compare, and can't touch.*
+(LQR). **Pale blue** is the fastest possible lap, worked out by calculation. Orange finishes in
+120.04 s and purple in 120.42 s. Each drives its own lap; they are drawn together to compare, and can't touch.*
 
-After about an hour of practice at a circuit, it's **level with a classical racing controller**, and about 3% slower than
-the fastest possible lap. It never sees a racing line. At a circuit it has never seen, it's 7% slower, and sometimes goes off.
+After about an hour and 20 minutes of practice at a circuit, it's **quicker than a classical racing controller** at normal
+grip, and 2.5% slower than the fastest possible lap. It never sees a racing line. At a circuit it has never seen, it's 7%
+slower, and sometimes goes off.
 
 ## Results
 
@@ -17,24 +18,24 @@ Four circuits were kept back for testing. Times are for a flying lap at normal g
 
 | | Self-taught, never been there | Self-taught, after practising there | LQR | Fastest possible |
 |---|---|---|---|---|
-| Monza | off the track | **107.96 s** (+2.6%) | 108.15 s (+2.8%) | 105.20 s |
-| Spa | 144.80 s (+7.4%) | 139.58 s (+3.5%) | **138.91 s** (+3.0%) | 134.83 s |
-| Suzuka | 125.58 s (+7.4%) | **120.42 s** (+3.0%) | **120.42 s** (+3.0%) | 116.90 s |
-| Silverstone | 122.92 s (+7.2%) | 117.94 s (+2.8%) | **117.83 s** (+2.7%) | 114.70 s |
-| **Average** | 3 of 4 finished, +7.3% | 4 of 4, **+3.0%** | 4 of 4, **+2.9%** | |
+| Monza | off the track | **107.55 s** (+2.2%) | 108.15 s (+2.8%) | 105.20 s |
+| Spa | 144.80 s (+7.4%) | **138.65 s** (+2.8%) | 138.91 s (+3.0%) | 134.83 s |
+| Suzuka | 125.58 s (+7.4%) | **120.04 s** (+2.7%) | 120.42 s (+3.0%) | 116.90 s |
+| Silverstone | 122.92 s (+7.2%) | **117.48 s** (+2.4%) | 117.83 s (+2.7%) | 114.70 s |
+| **Average** | 3 of 4 finished, +7.3% | 4 of 4, **+2.5%** | 4 of 4, +2.9% | |
 
-On a slippery day, the classical controller is better:
+On a slippery track the classical controller is still better. Here the gap is to the fastest possible lap at that grip:
 
 | | Never been there | After practising there | LQR |
 |---|---|---|---|
-| 3% less grip | 2 of 4 finished, +8.7% | 4 of 4, +4.2% | **4 of 4, +3.1%** |
+| 3% less grip | 2 of 4 finished, +7.3% | 4 of 4, +2.5% | **4 of 4, +1.9%** |
 | 6% less grip | 1 of 4 finished | 0 of 4 | 0 of 4 |
 
 - **LQR** is the classical approach: calculate a good lap first, then steer back towards it. It needs the car's equations
   and a new plan for each track, so it knows each circuit in advance too. That makes the "after practising" column the
   fair comparison.
-- **The practised drivers are one per circuit.** Each started as the general driver and practised for 55 minutes on two
-  CPU cores. The settings were chosen on other tracks, but the best moment to stop was picked on the circuit itself.
+- **The practised drivers are one per circuit.** Each started as the general driver and practised for about 80 minutes on
+  two CPU cores, in two sessions (55 and 25). The settings were chosen on other tracks, but the best moment to stop was picked on the circuit itself.
 - **A driver that copied the LQR first** and then improved by trial and error did worse: 2 of 4 finished, +9.0%, and none
   with 3% less grip.
 
@@ -43,7 +44,7 @@ On a slippery day, the classical controller is better:
 ![The same stretch of Silverstone three times: early on, before practising there and after](docs/learning.gif)
 
 *The same stretch of Silverstone, starting together: an early version (125.8 s lap), the general driver (122.9 s) and
-the one that practised there (117.9 s).*
+the one that practised there (117.5 s).*
 
 ## How it works
 
@@ -71,6 +72,8 @@ the one that practised there (117.9 s).*
 - **Practice and tests used different physics steps.** The coarse steps alone made the LQR finish 7 of 21 tracks instead
   of 12. A better formula made both accurate at no extra cost.
 - **The first LQR was too easy to beat.** Tuning it on the practice tracks took it from 4.3% off to 2.9%.
+- **Knowing the grip didn't help much.** A driver told the exact grip was no quicker on a slippery track than one given
+  the same extra practice without being told (two tracks, one run each). So we didn't build it a memory.
 
 ## What's simplified
 
@@ -84,7 +87,7 @@ first needed. On Linux with no screen, videos also need `sudo apt install libegl
 
 ```bash
 cd RL/racing
-uv run compare.py policies/general.pt policies/practised policies/copied.pt   # the tables above (about 8 minutes the first time)
+uv run compare.py policies/general.pt policies/practised policies/copied.pt   # the tables above (20 minutes or so the first time)
 uv run film.py race policies/practised/Suzuka.pt Suzuka race.mp4              # all three cars, as in the video above
 uv run film.py lap policies/practised/Monza.pt Monza monza.mp4                # one car and the ghost, in 3D
 uv run film.py line policies/practised/Spa.pt Spa spa.png                     # the racing line from above
@@ -93,7 +96,7 @@ uv run film.py line policies/practised/Spa.pt Spa spa.png                     # 
 To practise at another circuit (`uv run track.py list` shows them all), or start from nothing:
 
 ```bash
-uv run polish.py runs/sochi 55 policies/general.pt Sochi     # an hour or so at one circuit
+uv run polish.py runs/sochi 80 policies/general.pt Sochi     # practise at one circuit
 uv run drive.py train runs/new 60                            # trial and error, from nothing
 uv run polish.py runs/better 60 runs/new/best.pt             # then calculus
 uv run imitate.py runs/copy 40                               # or copy the LQR first; first solves about 290 plans, which takes 15 minutes or more
@@ -119,6 +122,5 @@ aren't stored here.
 
 ## Next
 
-- **Sturdier on a slippery track**, where the LQR still wins.
-- **Quicker at new circuits**, without the practice session.
 - **Two cars racing each other.**
+- **Quicker at new circuits**, without the practice session.
