@@ -2,9 +2,11 @@
 
 Can a car teach itself to lap a real circuit as fast as possible, in simulation?
 
-![An orange race car follows a pale blue ghost car through the first chicane at Monza](docs/monza.gif)
+![An orange and a purple race car trade places round Suzuka and cross the line side by side, with a view from above and a graph of the gaps](docs/race.gif)
 
-*Monza. Orange taught itself to drive. The pale blue ghost is the fastest possible lap, worked out by calculation.*
+*Suzuka: the esses, the last chicane and the finish. **Orange** taught itself to drive. **Purple** is a classical controller
+(LQR). **Pale blue** is the fastest possible lap, worked out by calculation. Orange and purple finish level, at 120.42 s.
+Each drives its own lap; they are drawn together to compare, and can't touch.*
 
 After about an hour of practice at a circuit, it's **level with a classical racing controller**, and about 3% slower than
 the fastest possible lap. It never sees a racing line. At a circuit it has never seen, it's 7% slower, and sometimes goes off.
@@ -37,6 +39,11 @@ On a slippery day, the classical controller is better:
   with 3% less grip.
 
 ![Monza from above, twice: the learned line and the fastest possible line, coloured by speed](docs/monza_line.png)
+
+![The same stretch of Silverstone three times: early on, before practising there and after](docs/learning.gif)
+
+*The same stretch of Silverstone, starting together: an early version (125.8 s lap), the general driver (122.9 s) and
+the one that practised there (117.9 s).*
 
 ## How it works
 
@@ -78,7 +85,8 @@ first needed. On Linux with no screen, videos also need `sudo apt install libegl
 ```bash
 cd RL/racing
 uv run compare.py policies/general.pt policies/practised policies/copied.pt   # the tables above (about 8 minutes the first time)
-uv run film.py lap policies/practised/Monza.pt Monza monza.mp4                # a full lap in 3D
+uv run film.py race policies/practised/Suzuka.pt Suzuka race.mp4              # all three cars, as in the video above
+uv run film.py lap policies/practised/Monza.pt Monza monza.mp4                # one car and the ghost, in 3D
 uv run film.py line policies/practised/Spa.pt Spa spa.png                     # the racing line from above
 ```
 

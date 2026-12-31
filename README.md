@@ -9,7 +9,7 @@ Experiments with robots and AI in simulation.
 
 | Comparing models | Basketball | Racing |
 |---|---|---|
-| ![Three models trying to put two cans in a basket](eval/docs/highlights.gif) | ![A humanoid robot learning to shoot hoops](RL/basketball/docs/form.gif) | ![A race car chasing the fastest possible lap at Monza](RL/racing/docs/monza.gif) |
+| ![Three models trying to put two cans in a basket](eval/docs/highlights.gif) | ![A humanoid robot learning to shoot hoops](RL/basketball/docs/form.gif) | ![A self-taught race car, a classical controller and the fastest possible lap at Suzuka](RL/racing/docs/race.gif) |
 
 ## Requirements
 
