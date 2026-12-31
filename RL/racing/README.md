@@ -4,13 +4,13 @@ Can a car teach itself to lap a real circuit as fast as possible, in simulation?
 
 ![An orange race car stays just ahead of a purple one round Suzuka, with a view from above and a graph of the gaps](docs/race.gif)
 
-*Suzuka: the esses, the last chicane and the finish. **Orange** taught itself to drive. **Purple** is a classical controller
+*Suzuka: the esses, the hairpin and the finish. **Orange** taught itself to drive. **Purple** is a classical controller
 (LQR). **Pale blue** is the fastest possible lap, worked out by calculation. Orange finishes in
-120.04 s and purple in 120.42 s. Each drives its own lap; they are drawn together to compare, and can't touch.*
+126.72 s and purple in 127.16 s. Each drives its own lap; they are drawn together to compare, and can't touch.*
 
 After about an hour and 20 minutes of practice at a circuit, it's **quicker than a classical racing controller** at normal
-grip, and 2.5% slower than the fastest possible lap. It never sees a racing line. At a circuit it has never seen, it's 7%
-slower, and sometimes goes off.
+grip, and 3.0% slower than the fastest possible lap. It never sees a racing line. At a circuit it has never seen, it's 8%
+slower, and goes off at about half of them.
 
 ## Results
 
@@ -18,40 +18,39 @@ Four circuits were kept back for testing. Times are for a flying lap at normal g
 
 | | Self-taught, never been there | Self-taught, after practising there | LQR | Fastest possible |
 |---|---|---|---|---|
-| Monza | off the track | **107.55 s** (+2.2%) | 108.15 s (+2.8%) | 105.20 s |
-| Spa | 144.80 s (+7.4%) | **138.65 s** (+2.8%) | 138.91 s (+3.0%) | 134.83 s |
-| Suzuka | 125.58 s (+7.4%) | **120.04 s** (+2.7%) | 120.42 s (+3.0%) | 116.90 s |
-| Silverstone | 122.92 s (+7.2%) | **117.48 s** (+2.4%) | 117.83 s (+2.7%) | 114.70 s |
-| **Average** | 3 of 4 finished, +7.3% | 4 of 4, **+2.5%** | 4 of 4, +2.9% | |
+| Monza | off the track | **111.49 s** (+2.8%) | 111.96 s (+3.2%) | 108.51 s |
+| Spa | 154.56 s (+8.4%) | **147.27 s** (+3.3%) | 147.77 s (+3.6%) | 142.60 s |
+| Suzuka | 133.16 s (+8.5%) | **126.72 s** (+3.3%) | 127.16 s (+3.6%) | 122.69 s |
+| Silverstone | off the track | **124.53 s** (+2.7%) | 125.53 s (+3.5%) | 121.25 s |
+| **Average** | 2 of 4 finished, +8.5% | 4 of 4, **+3.0%** | 4 of 4, +3.5% | |
 
 On a slippery track the classical controller is still better. Here the gap is to the fastest possible lap at that grip:
 
 | | Never been there | After practising there | LQR |
 |---|---|---|---|
-| 3% less grip | 2 of 4 finished, +7.3% | 4 of 4, +2.5% | **4 of 4, +1.9%** |
-| 6% less grip | 1 of 4 finished | 0 of 4 | 0 of 4 |
+| 3% less grip | 2 of 4 finished, +8.1% | 4 of 4, +3.2% | **4 of 4, +2.6%** |
+| 6% less grip | 2 of 4 finished, +7.9% | 0 of 4 | 0 of 4 |
 
 - **LQR** is the classical approach: calculate a good lap first, then steer back towards it. It needs the car's equations
   and a new plan for each track, so it knows each circuit in advance too. That makes the "after practising" column the
   fair comparison.
-- **The practised drivers are one per circuit.** Each started as the general driver and practised for about 80 minutes on
-  two CPU cores, in two sessions (55 and 25). The settings were chosen on other tracks, but the best moment to stop was picked on the circuit itself.
-- **A driver that copied the LQR first** and then improved by trial and error did worse: 2 of 4 finished, +9.0%, and none
-  with 3% less grip.
+- **The practised drivers are one per circuit.** Each started as the general driver and practised for 80 minutes on
+  two CPU cores. The settings were chosen on other tracks, but the best moment to stop was picked on the circuit itself.
 
 ![Monza from above, twice: the learned line and the fastest possible line, coloured by speed](docs/monza_line.png)
 
 ![The same stretch of Silverstone three times: early on, before practising there and after](docs/learning.gif)
 
 *The same stretch of Silverstone, starting together: an early version (125.8 s lap), the general driver (122.9 s) and
-the one that practised there (117.5 s).*
+the one that practised there (117.5 s). Filmed with an earlier, simpler car, so these times don't match the table.*
 
 ## How it works
 
 - **The tracks** are 25 real circuits: 21 to practise on and 4 for testing. Practice also uses 270 bent copies, so
   there are always new corners.
-- **The car** is a 2D model of a GT car: 1,300 kg, 380 kW, slick tyres that slide past their limit, and downforce. MuJoCo
-  only draws the 3D video.
+- **The car** is a 2D model of a GT car: 1,300 kg, 380 kW, slick tyres that slide past their limit, and downforce. Weight
+  moves to the front under braking, to the rear under power and to the outside in corners, and heavily loaded tyres grip
+  less per kilo. MuJoCo only draws the 3D video.
 - **The policy** is a neural network with about 82,000 parameters. 25 times a second it sees the car's motion and
   the next 300 m of road, and picks a steering angle and pedal position.
 - **The reward** is distance covered, minus points for going off or getting very close to a white line.
@@ -65,19 +64,23 @@ the one that practised there (117.5 s).*
 
 - **Trial and error got stuck at about 10% off.** Slowing down everywhere was the easiest way to stop crashing. Using the
   slope of the physics fixed that.
-- **Copying didn't work.** The LQR is so close to the limit that tiny copying errors made the car slide, and it can't
+- **Copying didn't work.** With the first car, a driver that copied the LQR and then improved by trial and error finished
+  2 of the 4 test circuits, 9.0% off. The LQR is so close to the limit that tiny copying errors made the car slide, and it can't
   show how to recover from a slide. It also learned its practice tracks better than driving in general.
 - **It clipped corners by 4 cm.** The cost of being near the white line was too small, then far too big, which wrecked
   a run.
 - **Practice and tests used different physics steps.** The coarse steps alone made the LQR finish 7 of 21 tracks instead
   of 12. A better formula made both accurate at no extra cost.
 - **The first LQR was too easy to beat.** Tuning it on the practice tracks took it from 4.3% off to 2.9%.
-- **Knowing the grip didn't help much.** A driver told the exact grip was no quicker on a slippery track than one given
+- **A more realistic car broke every driver.** The first car had no weight shift. Adding it made the fastest laps about 4%
+  slower, and all the drivers went off. The self-taught ones needed retraining, and the LQR finished only 6 of 21 practice
+  tracks until it was retuned to correct the car's rotation harder. Now it finishes all 21.
+- **Knowing the grip didn't help much.** With the first car, a driver told the exact grip was no quicker on a slippery track than one given
   the same extra practice without being told (two tracks, one run each). So we didn't build it a memory.
 
 ## What's simplified
 
-- No suspension, weight transfer, tyre heat or wear, bumps, hills or other cars.
+- No suspension movement, tyre heat or wear, bumps, hills or other cars.
 - The car's centre must stay a metre inside the white lines, which ignores its angle.
 
 ## Run it
@@ -87,7 +90,7 @@ first needed. On Linux with no screen, videos also need `sudo apt install libegl
 
 ```bash
 cd RL/racing
-uv run compare.py policies/general.pt policies/practised policies/copied.pt   # the tables above (20 minutes or so the first time)
+uv run compare.py policies/general.pt policies/practised   # the tables above (35 minutes or so the first time)
 uv run film.py race policies/practised/Suzuka.pt Suzuka race.mp4              # all three cars, as in the video above
 uv run film.py lap policies/practised/Monza.pt Monza monza.mp4                # one car and the ghost, in 3D
 uv run film.py line policies/practised/Spa.pt Spa spa.png                     # the racing line from above
