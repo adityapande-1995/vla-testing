@@ -1,0 +1,27 @@
+[project]
+name = "racing"
+version = "0.1.0"
+description = "A race car learning to lap real circuits as fast as possible, with reinforcement learning"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "casadi>=3.6",
+    "imageio-ffmpeg>=0.5",
+    "matplotlib>=3.8",
+    "mujoco>=3.2",
+    "numpy>=1.26",
+    "pillow>=10",
+    "scipy>=1.11",
+    "torch>=2.3",
+]
+
+[tool.uv]
+package = false
+
+# Everything here runs on a CPU, so take the much smaller CPU-only PyTorch on Linux and Windows
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
