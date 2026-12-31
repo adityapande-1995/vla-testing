@@ -167,7 +167,7 @@ def race(policy, name, video, start=0., stop=None):
     for now in np.arange(start, min(stop, last+DT), DT):
         where = {}; get = lambda c, f: float(np.interp(now, c["t"], c[f]))
         for who, b in (("Self-taught", "me"), ("LQR", "lqr"), ("Fastest possible", "ghost")):
-            c = cars[who]; s, n, mu, delta = best(now) if b == "ghost" else (get(c, f) for f in ("s", "n", "mu", "delta")); h = float(track.at(s, "heading"))+mu; xy = track.place(s, n); i = m.body_mocapid[ids[b]]
+            c = cars[who]; s, n, mu, delta = best(now) if b == "ghost" else (get(c, f) for f in ("s", "n", "mu", "delta")); s += 0 if b == "ghost" else max(0, now-c["t"][-1])*c["v"][-1]; h = float(track.at(s, "heading"))+mu; xy = track.place(s, n); i = m.body_mocapid[ids[b]]
             d.mocap_pos[i] = [*xy, 0]; d.mocap_quat[i] = [np.cos(h/2), 0, 0, np.sin(h/2)]; where[who] = xy, h
             for side in "LR": m.body_quat[ids[b+side]] = [np.cos(delta/2), 0, 0, np.sin(delta/2)]
         me, h = where["Self-taught"]; mujoco.mj_forward(m, d); aim = h if aim is None else aim+.18*((h-aim+np.pi) % (2*np.pi)-np.pi); c = cars["Self-taught"]
