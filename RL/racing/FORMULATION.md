@@ -5,7 +5,7 @@ driver sees and does, how the LQR is built, and why we use both. For results, se
 
 | | Self-taught (RL) | LQR |
 |---|---|---|
-| **Input** | 60 numbers: the car's motion, room to each side, and the next 300 m of road | 6 numbers: how far the car is from the plan |
+| **Input** | 60 numbers: the car's motion, room to each side, and the next 300 m of road | 6 numbers: how far the car is from the plan at this point on the track |
 | **Output** | steering angle and pedal | steering rate and pedal |
 | **Form** | neural network, about 82,000 parameters | a 2×6 table of gains for every 3 m of road |
 | **Aims for** | most distance covered, without going off | staying close to a planned lap |
@@ -17,7 +17,7 @@ The car is described relative to the centre line of the track. `s` is the distan
 there (1/radius, positive to the left).
 
 ```math
-x = [\,v_x,\; v_y,\; r,\; n,\; \mu,\; \delta\,] \qquad u = [\,\dot\delta,\; p\,]
+x = [\,v_x,\; v_y,\; r,\; n,\; \mu,\; \delta\,]^\top \qquad u = [\,\dot\delta,\; p\,]^\top
 ```
 
 | State | Meaning | Unit |
@@ -26,7 +26,7 @@ x = [\,v_x,\; v_y,\; r,\; n,\; \mu,\; \delta\,] \qquad u = [\,\dot\delta,\; p\,]
 | r | how fast the car is turning (yaw rate) | rad/s |
 | n | distance to the left of the centre line | m |
 | μ | angle between the car and the centre line | rad |
-| δ | front wheel angle | rad |
+| δ | front wheel angle, up to ±0.35 | rad |
 
 | Control | Meaning | Limits |
 |---|---|---|
@@ -43,7 +43,7 @@ GT car's: mass m = 1,300 kg, yaw inertia I = 1,800 kg m², and axles a = 1.25 m 
 **Motion.** F_x and F_y are tyre forces along and across each wheel, at the front (f) and rear (r):
 
 ```math
-\dot v_x = \tfrac{1}{m}(F_{xr} + F_{xf}\cos\delta - F_{yf}\sin\delta - F_{drag}) + v_y r
+\dot v_x = \tfrac{1}{m}(F_{xr} + F_{xf}\cos\delta - F_{yf}\sin\delta - F_{\text{drag}}) + v_y r
 ```
 
 ```math
@@ -77,7 +77,8 @@ tyre's friction coefficient (not the angle μ), and F_z is the weight on the axl
 braking and to the rear under power. Cornering moves weight from the inside tyres to the outside ones. The more load a tyre
 carries, and the less evenly a pair shares it, the lower μ_t gets.
 
-**Engine and drag.** The rear wheels get at most 380 kW, or as much as they can grip. Air drag grows with speed squared.
+**Engine and drag.** The rear wheels get at most 380 kW. Engine and brakes can use up to 95% of the grip. Air drag grows with speed
+squared, and the tyres add a small rolling drag.
 
 The simulator steps these equations every 10 ms in training and every 5 ms in tests.
 
@@ -144,7 +145,7 @@ B = \begin{bmatrix}
 \end{bmatrix}
 ```
 
-You can read the physics off it. In the n row, 2.883 under μ says that pointing 0.1 rad too far left puts the car
+The car is braking into a left-hander here. You can read the physics off the matrices. In the n row, 2.883 under μ says that pointing 0.1 rad too far left puts the car
 about 0.29 m further left after 3 m. In the r row, 2.090 under δ says that more steering makes the car turn faster.
 
 ### 4. Choose the correction
@@ -152,7 +153,7 @@ about 0.29 m further left after 3 m. In the r row, 2.090 under δ says that more
 The LQR picks the corrections that make this total as small as possible:
 
 ```math
-J = \sum_i e_i^\top Q\, e_i + v_i^\top R\, v_i
+J = \sum_i \left(e_i^\top Q\, e_i + v_i^\top R\, v_i\right)
 ```
 
 Q says how much each error matters, and R how much each correction costs. So it balances **staying on the plan** against
@@ -190,10 +191,12 @@ In the same Suzuka corner, K is:
 | steering rate | 0.030 | 0.151 | 0.891 | 0.297 | 9.123 | 7.358 |
 | pedal | 0.102 | −0.090 | −0.886 | −0.178 | −6.922 | −2.444 |
 
-So 1 m/s too fast takes 0.10 off the pedal, and 0.2 m too far left steers right at 0.06 rad/s.
+So 1 m/s too fast takes 0.10 off the pedal, and 0.2 m too far left steers right at 0.06 rad/s. The −6.922 looks odd: pointing too
+far left eases off the brake. That is right, because less braking puts less weight on the front tyres, so the car turns in less.
 
 Two practical details: the errors are capped before multiplying, because the straight-line approximation fails far from the plan,
-and the plan is read 25 ms ahead, because each control is held for 40 ms.
+and u\* and K are read about 25 ms ahead, because each control is held for 40 ms. The error still uses the plan at the car's
+current place.
 
 ## The self-taught driver
 
@@ -206,13 +209,13 @@ and the plan is read 25 ms ahead, because each control is held for 40 ms.
 | 2 | room to the left and right white lines |
 | 2 | the forward and sideways push a driver would feel |
 | 30 | curvature of the road ahead, out to 300 m, closer together nearby |
-| 20 | distance to the left and right edges at 10 of those points |
+| 20 | width of the road left and right of the centre line, at 10 of those points |
 
 That makes 60. It is never given a racing line, a target speed, the lap time or the grip.
 
 ### Outputs
 
-The network has two hidden layers of 256. It gives two numbers from −1 to 1: a front wheel angle, as a share of what's sensible at
+The network has two hidden layers of 256. It gives two numbers, cut off at −1 and 1: a front wheel angle, as a share of what's sensible at
 that speed, and the pedal. The simulator turns the wheels towards that angle at up to 1 rad/s.
 
 ### What it optimises
@@ -223,10 +226,12 @@ Each decision (40 ms) earns:
 \text{reward} = 0.02 \times \text{metres gained} - \text{cost near a white line} - 0.002\,\dot\delta^2 - 1\ \text{if it goes off}
 ```
 
-- **Near a white line:** in the last stage of practice, the cost starts 15 cm from the line and reaches 0.25 at it.
-- **Going off** also ends the run. During practice a car may cross the line by up to a metre first, paying a growing cost.
+- **Near a white line:** the cost is 0.25 at the line and grows past it. It starts 40 cm before the line, or 15 cm in the last part of
+  practice at one track. The first stage of learning (PPO, below) has no such cost.
+- **Going off** or spinning ends the run. After the first stage, a car may cross the line by up to a metre before that.
 
-Adding up 0.02 per metre over a fixed time is the same as rewarding speed along the track.
+Metres gained in a fixed time is speed, so this rewards going fast. Later rewards count slightly less: with the last
+settings, one 20 seconds away counts about a third as much as one now.
 
 ### How it learns
 
