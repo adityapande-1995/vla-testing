@@ -46,6 +46,8 @@ the one that practised there (117.5 s). Filmed with an earlier, simpler car, so 
 
 ## How it works
 
+For the equations, the inputs and outputs, and how the LQR is built, see [the maths behind the two drivers](FORMULATION.md).
+
 - **The tracks** are 25 real circuits: 21 to practise on and 4 for testing. Practice also uses 270 bent copies, so
   there are always new corners.
 - **The car** is a 2D model of a GT car: 1,300 kg, 380 kW, slick tyres that slide past their limit, and downforce. Weight
