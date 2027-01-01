@@ -25,14 +25,14 @@ def first_guess(t, s):
         for i in range(len(v)-1, -1, -1): v[i] = min(v[i], np.sqrt(v[(i+1)%len(v)]**2+2*10.0*h[i]))   # braking
     return v
 
-def solve(name, verbose=False, grip=car.GRIP, margin=0., out=OUT, starts=4, slip=1.):
+def solve(name, verbose=False, grip=car.GRIP, margin=0., out=OUT, starts=4, slip=1., power=car.POWER):
     """margin keeps the car that many metres further inside the white lines; grip is what the plan counts on;
     slip is the most any tyre may slide sideways (rad)."""
     t = Track(name); N = int(round(t.length/STEP)); h = t.length/N
     s = np.arange(N)*h; kappa = t.at(s, "kappa")
     left, right = t.at(s, "left")-car.WIDTH/2-margin, t.at(s, "right")-car.WIDTH/2-margin
     X, U = ca.SX.sym("x", 6, N), ca.SX.sym("u", 2, N)
-    (d, ds) = car.derivatives(*[X[i,:] for i in range(6)], U[0,:], U[1,:], kappa.reshape(1,-1), ca, grip)
+    (d, ds) = car.derivatives(*[X[i,:] for i in range(6)], U[0,:], U[1,:], kappa.reshape(1,-1), ca, grip, power)
     g_s = ca.vertcat(*d)/ca.repmat(ds, 6, 1)             # change per metre along the centre line
     nxt = lambda A: ca.horzcat(A[:,1:], A[:,:1])         # the next point, wrapping round the lap
     gap = nxt(X)-X-h/2*(g_s+nxt(g_s))                    # trapezoidal rule: must be zero

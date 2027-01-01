@@ -3,6 +3,7 @@
   uv run film.py lap  POLICY.pt TRACK VIDEO.mp4 [FROM_M TO_M]   3D chase view, racing the fastest possible lap as a ghost
   uv run film.py race POLICY.pt TRACK VIDEO.mp4                 the policy, the LQR driver and the fastest possible lap together,
                                                                 with a view from above underneath
+  uv run film.py pass POLICY.pt TRACK VIDEO.mp4 RIVAL FROM_M SECONDS   getting past a slower car (RIVAL is its place in duel.py's list)
   uv run film.py line POLICY.pt TRACK PICTURE.png               the racing line from above, coloured by speed
 
 The driving comes from the 2D model in car.py; MuJoCo only draws it. On a machine with no screen it needs EGL
@@ -86,7 +87,7 @@ class Overlay:
         for y, val, c, lab in ((H-98, max(pedal, 0), (70,210,90,255), "throttle"), (H-62, max(-pedal, 0), (235,60,50,255), "brake")):
             d.rectangle([240, y+16, 370, y+26], fill=(90,90,90,255)); d.rectangle([240, y+16, 240+130*val, y+26], fill=c); d.text((240, y-3), lab, font=f(15), fill="white")
         d.rounded_rectangle([20, 20, 390, 112], 10, fill=(0,0,0,150)); d.text((36, 26), self.title, font=f(20), fill="white"); d.text((36, 50), f"{int(now//60)}:{now%60:05.2f}", font=f(34), fill="white")
-        d.text((170, 62), f"{gap:+.2f} s to the best", font=f(20), fill=(140,210,255,255))
+        d.text((170, 62), gap if isinstance(gap, str) else f"{gap:+.2f} s to the best", font=f(20), fill=(140,210,255,255))
         return np.asarray(Image.alpha_composite(im, top).convert("RGB"))
 
 def lap(policy, name, video, start=0., stop=None):
@@ -177,6 +178,45 @@ def race(policy, name, video, start=0., stop=None):
     if now > last-DT*2: [ff.stdin.write(frame.tobytes()) for _ in range(75)]              # hold the result
     ff.stdin.close(); ff.wait(); print(f"{name}: "+", ".join(f"{w} {c['t'][-1]:.2f} s" for w, c in cars.items())+f", saved {video}")
 
+class Gap(Above):
+    """The view from above, with the distance between the two cars next to it."""
+    def __call__(self, now, where):
+        im = Image.fromarray(super().__call__(now, where)); d = ImageDraw.Draw(im); f = self.font; w = self.wide; d.rectangle([w, 0, W, self.tall], fill=(24,28,32))
+        a, b = (self.cars[c] for c in ("Self-taught", "LQR")); gap = a["s"]-b["s"]; i = a["t"] <= now; top = max(20, np.abs(gap).max()*1.1); x0, x1, y0, y1 = w+56, W-24, 120, self.tall-50
+        X, Y = (lambda t: x0+(x1-x0)*t/a["t"][-1]), (lambda g: (y0+y1)/2-(y1-y0)/2*g/top)
+        d.rectangle([w+24, 20, w+40, 36], fill=COLOURS["Self-taught"]); d.text((w+48, 15), "Self-taught, thinking ahead", font=f(18), fill="white")
+        d.rectangle([w+24, 48, w+40, 64], fill=COLOURS["LQR"]); d.text((w+48, 43), "Slower LQR car", font=f(18), fill="white")
+        d.text((x0, 84), "Metres in front of the other car", font=f(16), fill=(200,205,210)); d.line([x0, Y(0), x1, Y(0)], fill=(120,126,132), width=1)
+        for g in (-20, 0, 20): d.text((x0-10, Y(g)), f"{g:+d}" if g else "0", font=f(14), fill=(150,156,162), anchor="rm")
+        if i.sum() > 1: d.line([(X(t), Y(g)) for t, g in zip(a["t"][i], gap[i])], fill=COLOURS["Self-taught"], width=3, joint="curve")
+        d.text((x0, y1+14), "0 s", font=f(14), fill=(150,156,162)); d.text((x1, y1+14), f"{a['t'][-1]:.0f} s", font=f(14), fill=(150,156,162), anchor="ra"); return np.asarray(im)
+
+def overtake(policy, name, video, rival, start, seconds):
+    import mujoco, torch, think; from duel import Duel, LENGTH; from drive import Road
+    track = Track(name); c = Duel(Road([name]), [name], 1, sub=8); c.test = True; one = torch.arange(1); c.pace_of(one+rival); c.s = torch.tensor([start]); c.put(one, torch.zeros(1)); c.x = c.other.x.clone()
+    c.put(one, (c.x[:,0]*1.5).clamp(max=40)); c.choose(one); c.look(); drive = think.Thinker(load(policy), c.road, [name], 1); rows = []; hit = False
+    with torch.no_grad():
+        for i in range(int(seconds/DT)):
+            a = drive(c); side, how, _ = think.MOVES[drive.now[0]].tolist(); gap = float(c.ahead)
+            say = "past" if gap < -LENGTH-2 else "alongside" if gap < LENGTH else "waiting behind" if how == think.HOLD and not side else f"{'lining up' if how else 'going'} {'left' if side > 0 else 'right'}" if side else "catching up"
+            rows.append([np.r_[i*DT, float(b.s), b.x[0].numpy(), float(b.pedal)] for b in (c, c.other)]+[say]); _, off = c.act(a); hit |= bool(c.touch | off)
+    cars = {}
+    for j, who in enumerate(("Self-taught", "LQR")): q = np.array([r[j] for r in rows]); cars[who] = {"t": q[:,0], "s": q[:,1], "v": q[:,2], "n": q[:,5], "mu": q[:,6], "delta": q[:,7], "pedal": q[:,8], "xy": track.place(q[:,1], q[:,5])}
+    m = mujoco.MjModel.from_xml_string(scene(track, True).replace(".62 .25 .9 0.75", ".62 .25 .9 1")); d = mujoco.MjData(m); ren = mujoco.Renderer(m, H, W); cam = mujoco.MjvCamera(); draw = Overlay(track, name); above = Gap(track, cars, lambda s: 0*s); aim = None
+    for g in range(m.ngeom):
+        if m.geom_bodyid[g] and mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.body_rootid[m.geom_bodyid[g]]) == "ghost": m.geom_rgba[g,3] = 0
+        if m.geom_bodyid[g] and mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.body_rootid[m.geom_bodyid[g]]) == "lqr": m.geom_rgba[g,3] = 1
+    ff = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H+above.tall}", "-r", str(round(1/DT)), "-i", "-", "-c:v", "libx264", "-crf", "21", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(video)], stdin=subprocess.PIPE)
+    for i, row in enumerate(rows):
+        where = {}
+        for who, b in (("Self-taught", "me"), ("LQR", "lqr")):
+            q = cars[who]; h = float(track.at(q["s"][i], "heading"))+q["mu"][i]; xy = q["xy"][i]; k = m.body_mocapid[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, b)]; d.mocap_pos[k] = [*xy, 0]; d.mocap_quat[k] = [np.cos(h/2), 0, 0, np.sin(h/2)]; where[who] = xy, h
+            for side in "LR": m.body_quat[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, b+side)] = [np.cos(q["delta"][i]/2), 0, 0, np.sin(q["delta"][i]/2)]
+        me, h = where["Self-taught"]; mujoco.mj_forward(m, d); aim = h if aim is None else aim+.18*((h-aim+np.pi) % (2*np.pi)-np.pi); q = cars["Self-taught"]
+        cam.lookat[:] = [me[0]+4*np.cos(aim), me[1]+4*np.sin(aim), .9]; cam.distance, cam.azimuth, cam.elevation = 17, np.degrees(aim), -21
+        ren.update_scene(d, cam); ff.stdin.write(np.vstack([draw(ren.render(), row[0][0], q["v"][i], q["pedal"][i], row[2], me, None, where["LQR"][0]), above(row[0][0], where)]).tobytes())
+    ff.stdin.close(); ff.wait(); print(f"{name}: {'TOUCHED OR WENT OFF' if hit else 'clean'}, ends {-float(c.ahead):+.0f} m in front, saved {video}")
+
 def line(policy, name, file):
     import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
     from matplotlib.collections import LineCollection
@@ -193,5 +233,6 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["lap"]: lap(a[1], a[2], a[3], *map(float, a[4:6]))
     elif a[:1] == ["race"]: race(a[1], a[2], a[3], *map(float, a[4:6]))
+    elif a[:1] == ["pass"]: overtake(a[1], a[2], a[3], int(a[4]), float(a[5]), float(a[6]))
     elif a[:1] == ["line"]: line(*a[1:4])
     else: print(__doc__)

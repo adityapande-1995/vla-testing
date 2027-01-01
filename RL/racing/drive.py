@@ -41,7 +41,7 @@ class Road:
 class Cars:
     """n cars, each alone on its track. State: vx, vy, r, n, mu, delta (see car.py), and distance s."""
     def __init__(self, road, n, sub=SUB, grip=car.GRIP, seed=0):
-        self.road, self.n, self.sub, self.grip = road, n, sub, torch.full((n,), float(grip)); self.vary, self.slack = False, 0.
+        self.road, self.n, self.sub, self.grip = road, n, sub, torch.full((n,), float(grip)); self.power = car.POWER; self.vary, self.slack = False, 0.
         self.g = torch.Generator().manual_seed(seed); self.k = torch.zeros(n, dtype=torch.long)
         self.x = torch.zeros(n, 6); self.s = torch.zeros(n); self.pedal = torch.zeros(n); self.feel = torch.zeros(n, 2); self.age = torch.zeros(n)
         self.trouble = torch.zeros(0, dtype=torch.long), torch.zeros(0)         # where cars have gone off lately
@@ -70,7 +70,7 @@ class Cars:
             for step in (h/2, h):                                    # midpoint rule: look half a step ahead, then take the step
                 y, z = (x, s) if step < h else (y, z)
                 kap, = road.at(self.k, z, road.kappa); safe = y[3]*.9/(y[3]*kap).clamp(min=.9)    # so cars already off don't blow up
-                d, ds = car.derivatives(y[0], y[1], y[2], safe, y[4], y[5], rate, pedal, kap, torch, self.grip)
+                d, ds = car.derivatives(y[0], y[1], y[2], safe, y[4], y[5], rate, pedal, kap, torch, self.grip, self.power)
                 y, z = [a+step*b for a, b in zip(x, d)], s+step*ds; y[0] = y[0].clamp(min=3)
             x, s = y, z; l, r = road.at(self.k, s, road.left, road.right)
             off |= (x[3] > l-half+self.slack) | (x[3] < half-r-self.slack) | (x[4].abs() > 1.2) | (x[0] < 4); x[0] = x[0].clamp(min=3)
@@ -91,17 +91,17 @@ class Cars:
         rate = ((a[:,0]*lock-self.x[:,5])/DT).clamp(-car.MAX_RATE, car.MAX_RATE)
         return self.move(rate, a[:,1])
 
-def mlp(out, gain, layers):
-    net = nn.Sequential(nn.Linear(OBS, 256), nn.ELU(), *[m for _ in range(layers-1) for m in (nn.Linear(256, 256), nn.ELU())], nn.Linear(256, out))
+def mlp(out, gain, layers, obs=OBS):
+    net = nn.Sequential(nn.Linear(obs, 256), nn.ELU(), *[m for _ in range(layers-1) for m in (nn.Linear(256, 256), nn.ELU())], nn.Linear(256, out))
     for m in net:
         if isinstance(m, nn.Linear): nn.init.orthogonal_(m.weight, 2**.5); nn.init.zeros_(m.bias)
     with torch.no_grad(): net[-1].weight *= gain
     return net
 
 class Policy(nn.Module):
-    def __init__(self, layers=2):
-        super().__init__(); self.pi, self.vf = mlp(ACT, .01, layers), mlp(1, .5, layers); self.logstd = nn.Parameter(torch.full((ACT,), -.7))
-        self.register_buffer("mean", torch.zeros(OBS)); self.register_buffer("var", torch.ones(OBS)); self.register_buffer("count", torch.tensor(1e-4))
+    def __init__(self, layers=2, obs=OBS):
+        super().__init__(); self.pi, self.vf = mlp(ACT, .01, layers, obs), mlp(1, .5, layers, obs); self.logstd = nn.Parameter(torch.full((ACT,), -.7))
+        self.register_buffer("mean", torch.zeros(obs)); self.register_buffer("var", torch.ones(obs)); self.register_buffer("count", torch.tensor(1e-4))
     def norm(self, o): return ((o-self.mean)/(self.var+1e-4).sqrt()).clamp(-6, 6)       # every input on the same scale
     def learn_scale(self, o):
         m, v, n = o.mean(0), o.var(0), len(o); d = m-self.mean; t = self.count+n
@@ -111,7 +111,7 @@ class Policy(nn.Module):
     def value(self, o): return self.vf(self.norm(o))[...,0]
 
 def load(path):
-    w = torch.load(path, weights_only=True)["policy"]; p = Policy(sum(k.startswith("pi.") and "weight" in k for k in w)-1); p.load_state_dict(w); return p
+    w = torch.load(path, weights_only=True)["policy"]; p = Policy(sum(k.startswith("pi.") and "weight" in k for k in w)-1, len(w["mean"])); p.load_state_dict(w); return p
 
 @torch.no_grad()
 def laps(drive, names, sub=8, grip=car.GRIP, trace=False, quick=False):

@@ -40,12 +40,12 @@ def axle_grip(grip, fz, rest, shift):
 def soft_pos(x, eps=1e-4): return 0.5*(x+(x*x+eps)**0.5)          # smooth max(x, 0)
 def soft_min(a, b, eps): return 0.5*(a+b-((a-b)**2+eps)**0.5)       # smooth min(a, b)
 
-def derivatives(vx, vy, r, n, mu, delta, rate, pedal, kappa, M, grip=GRIP):
+def derivatives(vx, vy, r, n, mu, delta, rate, pedal, kappa, M, grip=GRIP, power=POWER):
     """Time derivatives of the state, and ds/dt, the speed along the centre line."""
     q = 0.5*AIR*vx*vx
     rest_f, rest_r = MASS*G*REAR/WHEELBASE, MASS*G*FRONT/WHEELBASE
     fz_f, fz_r = rest_f + q*DOWNFORCE*AERO_FRONT, rest_r + q*DOWNFORCE*(1-AERO_FRONT)   # weight on each axle (N), with downforce
-    throttle, brake = soft_pos(pedal), soft_pos(-pedal); engine = POWER/(5+soft_pos(vx-5))
+    throttle, brake = soft_pos(pedal), soft_pos(-pedal); engine = power/(5+soft_pos(vx-5))
     push = throttle*soft_min(engine, 0.95*grip*fz_r, 1e4) - brake*0.95*grip*(fz_f+fz_r)
     back = push*HEIGHT/WHEELBASE; fz_f, fz_r = fz_f-back, fz_r+back      # speeding up moves weight to the rear, braking to the front
     a_f = delta - M.atan2(vy+FRONT*r, vx)                        # tyre slip angles
