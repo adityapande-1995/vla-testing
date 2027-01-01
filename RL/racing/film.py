@@ -3,7 +3,7 @@
   uv run film.py lap  POLICY.pt TRACK VIDEO.mp4 [FROM_M TO_M]   3D chase view, racing the fastest possible lap as a ghost
   uv run film.py race POLICY.pt TRACK VIDEO.mp4                 the policy, the LQR driver and the fastest possible lap together,
                                                                 with a view from above underneath
-  uv run film.py pass POLICY.pt TRACK VIDEO.mp4 RIVAL FROM_M SECONDS   getting past a slower car (RIVAL is its place in duel.py's list)
+  uv run film.py pass POLICY.pt TRACK VIDEO.mp4 RIVAL START_M FROM_S TO_S   racing another car (RIVAL as in think.py, starting at START_M)
   uv run film.py line POLICY.pt TRACK PICTURE.png               the racing line from above, coloured by speed
 
 The driving comes from the 2D model in car.py; MuJoCo only draws it. On a machine with no screen it needs EGL
@@ -185,24 +185,23 @@ class Gap(Above):
         a, b = (self.cars[c] for c in ("Self-taught", "LQR")); gap = a["s"]-b["s"]; i = a["t"] <= now; top = max(20, np.abs(gap).max()*1.1); x0, x1, y0, y1 = w+56, W-24, 120, self.tall-50
         X, Y = (lambda t: x0+(x1-x0)*t/a["t"][-1]), (lambda g: (y0+y1)/2-(y1-y0)/2*g/top)
         d.rectangle([w+24, 20, w+40, 36], fill=COLOURS["Self-taught"]); d.text((w+48, 15), "Self-taught, thinking ahead", font=f(18), fill="white")
-        d.rectangle([w+24, 48, w+40, 64], fill=COLOURS["LQR"]); d.text((w+48, 43), "Slower LQR car", font=f(18), fill="white")
+        d.rectangle([w+24, 48, w+40, 64], fill=COLOURS["LQR"]); d.text((w+48, 43), self.other, font=f(18), fill="white")
         d.text((x0, 84), "Metres in front of the other car", font=f(16), fill=(200,205,210)); d.line([x0, Y(0), x1, Y(0)], fill=(120,126,132), width=1)
         for g in (-20, 0, 20): d.text((x0-10, Y(g)), f"{g:+d}" if g else "0", font=f(14), fill=(150,156,162), anchor="rm")
         if i.sum() > 1: d.line([(X(t), Y(g)) for t, g in zip(a["t"][i], gap[i])], fill=COLOURS["Self-taught"], width=3, joint="curve")
         d.text((x0, y1+14), "0 s", font=f(14), fill=(150,156,162)); d.text((x1, y1+14), f"{a['t'][-1]:.0f} s", font=f(14), fill=(150,156,162), anchor="ra"); return np.asarray(im)
 
-def overtake(policy, name, video, rival, start, seconds):
-    import mujoco, torch, think; from duel import Duel, LENGTH; from drive import Road
-    track = Track(name); c = Duel(Road([name]), [name], 1, sub=8); c.test = True; one = torch.arange(1); c.pace_of(one+rival); c.s = torch.tensor([start]); c.put(one, torch.zeros(1)); c.x = c.other.x.clone()
-    c.put(one, (c.x[:,0]*1.5).clamp(max=40)); c.choose(one); c.look(); drive = think.Thinker(load(policy), c.road, [name], 1); rows = []; hit = False
-    with torch.no_grad():
-        for i in range(int(seconds/DT)):
-            a = drive(c); side, how, _ = think.MOVES[drive.now[0]].tolist(); gap = float(c.ahead)
-            say = "past" if gap < -LENGTH-2 else "alongside" if gap < LENGTH else "waiting behind" if how == think.HOLD and not side else f"{'lining up' if how else 'going'} {'left' if side > 0 else 'right'}" if side else "catching up"
-            rows.append([np.r_[i*DT, float(b.s), b.x[0].numpy(), float(b.pedal)] for b in (c, c.other)]+[say]); _, off = c.act(a); hit |= bool(c.touch | off)
+def overtake(policy, name, video, kind, start, begin, end):
+    """Two cars on the track together. kind is the other car (see think.py), start is where it starts (m), begin and end are in seconds."""
+    import torch; torch.set_num_threads(1); import mujoco, think
+    track = Track(name); rows = []; hit = False; other = {"weak": "Self-taught, 20% less power", "level": "The same driver", "self": "The same driver", "lqr": "LQR at full speed"}.get(kind, "Slower LQR car")
+    for w in think.race(load(policy), name, kind, torch.tensor([start]), seconds=end):
+        side, how, _ = think.MOVES[w.A.now[0]].tolist(); gap = float(w.ahead); hit |= bool(w.touch | w.offa | w.offb)
+        say = "in front" if gap < -think.LENGTH else "alongside" if gap < think.LENGTH else "waiting behind" if how == think.HOLD and not side else f"{'lining up' if how else 'going'} {'left' if side > 0 else 'right'}" if side else "catching up" if gap > 15 else "close behind"
+        if w.t >= begin: rows.append([np.r_[w.t-begin, float(b.s), b.x[0].numpy(), float(b.pedal)] for b in (w.a, w.b)]+[say])
     cars = {}
     for j, who in enumerate(("Self-taught", "LQR")): q = np.array([r[j] for r in rows]); cars[who] = {"t": q[:,0], "s": q[:,1], "v": q[:,2], "n": q[:,5], "mu": q[:,6], "delta": q[:,7], "pedal": q[:,8], "xy": track.place(q[:,1], q[:,5])}
-    m = mujoco.MjModel.from_xml_string(scene(track, True).replace(".62 .25 .9 0.75", ".62 .25 .9 1")); d = mujoco.MjData(m); ren = mujoco.Renderer(m, H, W); cam = mujoco.MjvCamera(); draw = Overlay(track, name); above = Gap(track, cars, lambda s: 0*s); aim = None
+    m = mujoco.MjModel.from_xml_string(scene(track, True).replace(".62 .25 .9 0.75", ".62 .25 .9 1")); d = mujoco.MjData(m); ren = mujoco.Renderer(m, H, W); cam = mujoco.MjvCamera(); draw = Overlay(track, name); above = Gap(track, cars, lambda s: 0*s); above.other = other; aim = None
     for g in range(m.ngeom):
         if m.geom_bodyid[g] and mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.body_rootid[m.geom_bodyid[g]]) == "ghost": m.geom_rgba[g,3] = 0
         if m.geom_bodyid[g] and mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.body_rootid[m.geom_bodyid[g]]) == "lqr": m.geom_rgba[g,3] = 1
@@ -215,7 +214,7 @@ def overtake(policy, name, video, rival, start, seconds):
         me, h = where["Self-taught"]; mujoco.mj_forward(m, d); aim = h if aim is None else aim+.18*((h-aim+np.pi) % (2*np.pi)-np.pi); q = cars["Self-taught"]
         cam.lookat[:] = [me[0]+4*np.cos(aim), me[1]+4*np.sin(aim), .9]; cam.distance, cam.azimuth, cam.elevation = 17, np.degrees(aim), -21
         ren.update_scene(d, cam); ff.stdin.write(np.vstack([draw(ren.render(), row[0][0], q["v"][i], q["pedal"][i], row[2], me, None, where["LQR"][0]), above(row[0][0], where)]).tobytes())
-    ff.stdin.close(); ff.wait(); print(f"{name}: {'TOUCHED OR WENT OFF' if hit else 'clean'}, ends {-float(c.ahead):+.0f} m in front, saved {video}")
+    ff.stdin.close(); ff.wait(); print(f"{name}: {'TOUCHED OR WENT OFF' if hit else 'clean'}, ends {-gap:+.0f} m in front, saved {video}")
 
 def line(policy, name, file):
     import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
@@ -233,6 +232,6 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["lap"]: lap(a[1], a[2], a[3], *map(float, a[4:6]))
     elif a[:1] == ["race"]: race(a[1], a[2], a[3], *map(float, a[4:6]))
-    elif a[:1] == ["pass"]: overtake(a[1], a[2], a[3], int(a[4]), float(a[5]), float(a[6]))
+    elif a[:1] == ["pass"]: overtake(a[1], a[2], a[3], a[4], *map(float, a[5:8]))
     elif a[:1] == ["line"]: line(*a[1:4])
     else: print(__doc__)

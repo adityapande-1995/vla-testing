@@ -40,7 +40,7 @@ def axle_grip(grip, fz, rest, shift):
 def soft_pos(x, eps=1e-4): return 0.5*(x+(x*x+eps)**0.5)          # smooth max(x, 0)
 def soft_min(a, b, eps): return 0.5*(a+b-((a-b)**2+eps)**0.5)       # smooth min(a, b)
 
-def derivatives(vx, vy, r, n, mu, delta, rate, pedal, kappa, M, grip=GRIP, power=POWER):
+def derivatives(vx, vy, r, n, mu, delta, rate, pedal, kappa, M, grip=GRIP, power=POWER, drag=DRAG):
     """Time derivatives of the state, and ds/dt, the speed along the centre line."""
     q = 0.5*AIR*vx*vx
     rest_f, rest_r = MASS*G*REAR/WHEELBASE, MASS*G*FRONT/WHEELBASE
@@ -60,7 +60,7 @@ def derivatives(vx, vy, r, n, mu, delta, rate, pedal, kappa, M, grip=GRIP, power
     # Grip left for cornering after braking or accelerating (friction ellipse), shaped by the tyre curve
     fy_f = grip_f*fz_f*soft_pos(1-(fx_f/(grip_f*fz_f))**2)**0.5*curve_f
     fy_r = grip_r*fz_r*soft_pos(1-(fx_r/(grip_r*fz_r))**2)**0.5*curve_r
-    resist = 0.5*AIR*DRAG*vx*vx + ROLLING*MASS*G
+    resist = 0.5*AIR*drag*vx*vx + ROLLING*MASS*G
     cd, sd = M.cos(delta), M.sin(delta)
     dvx = (fx_r + fx_f*cd - fy_f*sd - resist)/MASS + vy*r
     dvy = (fy_r + fx_f*sd + fy_f*cd)/MASS - vx*r

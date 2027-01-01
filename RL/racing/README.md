@@ -62,6 +62,34 @@ For the equations, the inputs and outputs, and how the LQR is built, see [the ma
 - **The fastest possible lap** comes from an optimiser (CasADi and IPOPT) using the same car. It's the best of
   several attempts, not a proven limit.
 
+## Two cars racing
+
+![The orange car pulls out from behind a purple one at Spa and goes past](docs/pass.gif)
+
+*Spa: both cars think ahead. Purple has 20% less engine power.*
+
+The driver never learnt about other cars. Instead, about eight times a second it imagines ten moves (left, right, wait and so on),
+each for the next four seconds, and takes the best. It doesn't know what the other car will do, so it guesses from watching. A car in
+front holds its line unless the other is alongside. Close behind another car there is up to 30% less drag, as in real slipstreams.
+
+Each number is out of 24 races, starting up to 40 m behind, all round the track:
+
+| The car in front | Monza | Silverstone | Spa | Suzuka |
+|---|---|---|---|---|
+| LQR, 23% less grip, 40% less power | 24 | 23 | 24 | 20 |
+| LQR, 23% less grip, 20% less power | 21 | 24 | 20 | 24 |
+| LQR, 15% less grip, 20% less power | 24 | 20 | 13 | 20 |
+| LQR, 15% less grip | 1 | 7 | 7 | 1 |
+| Thinking too, 20% less power | 20 | 16 | 24 | 0 |
+| LQR at full speed | 0 | 0 | 0 | 0 |
+
+The last two rows are two-minute races, the others one minute. In nearly all the rest it stayed stuck behind: in these 576 races it touched
+8 times and went off 4 times. When two identical cars started side by side, 89 of 96 races were clean.
+
+- **It can't pass a car that's about as fast as itself**, and only sometimes one that's as fast on the straights.
+- **Nobody defends.** The car in front never moves over to block.
+- **It uses each circuit's practised driver**, and the settings were chosen at Hockenheim, not at these four.
+
 ## What went wrong on the way
 
 - **Trial and error got stuck at about 10% off.** Slowing down everywhere was the easiest way to stop crashing. Using the
@@ -79,10 +107,12 @@ For the equations, the inputs and outputs, and how the LQR is built, see [the ma
   tracks until it was retuned to correct the car's rotation harder. Now it finishes all 21.
 - **Knowing the grip didn't help much.** With the first car, a driver told the exact grip was no quicker on a slippery track than one given
   the same extra practice without being told (two tracks, one run each). So we didn't build it a memory.
+- **It couldn't learn to overtake by practice alone.** In ten attempts it either hit the other car or gave up and sat behind it. The best
+  got past cleanly in about half its races, and only against the slower cars. `duel.py` keeps that attempt.
 
 ## What's simplified
 
-- No suspension movement, tyre heat or wear, bumps, hills or other cars.
+- No suspension movement, tyre heat or wear, bumps or hills. A slipstream only cuts drag: it doesn't cost any downforce.
 - The car's centre must stay a metre inside the white lines, which ignores its angle.
 
 ## Run it
@@ -96,6 +126,8 @@ uv run compare.py policies/general.pt policies/practised   # the tables above (3
 uv run film.py race policies/practised/Suzuka.pt Suzuka race.mp4              # all three cars, as in the video above
 uv run film.py lap policies/practised/Monza.pt Monza monza.mp4                # one car and the ghost, in 3D
 uv run film.py line policies/practised/Spa.pt Spa spa.png                     # the racing line from above
+uv run think.py policies/practised/Spa.pt Spa                                 # two cars racing: the table above (about 40 minutes a track)
+uv run film.py pass policies/practised/Spa.pt Spa pass.mp4 weak 5248.8 46 76  # the pass in the video above
 ```
 
 To practise at another circuit (`uv run track.py list` shows them all), or start from nothing:
@@ -120,6 +152,8 @@ different numbers.
 | `imitate.py` | learning by copying the LQR |
 | `best.py` | the fastest possible lap |
 | `compare.py` | the LQR driver and the results table |
+| `think.py` | racing another car by thinking ahead |
+| `duel.py` | the attempt to learn overtaking by practice |
 | `film.py` | videos and pictures |
 
 Track layouts come from the [TUM racetrack database](https://github.com/TUMFTM/racetrack-database) (LGPL-3.0). They
@@ -127,5 +161,5 @@ aren't stored here.
 
 ## Next
 
-- **Two cars racing each other.**
+- **Defending**, and more than two cars.
 - **Quicker at new circuits**, without the practice session.

@@ -41,7 +41,7 @@ class Road:
 class Cars:
     """n cars, each alone on its track. State: vx, vy, r, n, mu, delta (see car.py), and distance s."""
     def __init__(self, road, n, sub=SUB, grip=car.GRIP, seed=0):
-        self.road, self.n, self.sub, self.grip = road, n, sub, torch.full((n,), float(grip)); self.power = car.POWER; self.vary, self.slack = False, 0.
+        self.road, self.n, self.sub, self.grip = road, n, sub, torch.full((n,), float(grip)); self.power = car.POWER; self.drag = car.DRAG; self.vary, self.slack = False, 0.
         self.g = torch.Generator().manual_seed(seed); self.k = torch.zeros(n, dtype=torch.long)
         self.x = torch.zeros(n, 6); self.s = torch.zeros(n); self.pedal = torch.zeros(n); self.feel = torch.zeros(n, 2); self.age = torch.zeros(n)
         self.trouble = torch.zeros(0, dtype=torch.long), torch.zeros(0)         # where cars have gone off lately
@@ -70,7 +70,7 @@ class Cars:
             for step in (h/2, h):                                    # midpoint rule: look half a step ahead, then take the step
                 y, z = (x, s) if step < h else (y, z)
                 kap, = road.at(self.k, z, road.kappa); safe = y[3]*.9/(y[3]*kap).clamp(min=.9)    # so cars already off don't blow up
-                d, ds = car.derivatives(y[0], y[1], y[2], safe, y[4], y[5], rate, pedal, kap, torch, self.grip, self.power)
+                d, ds = car.derivatives(y[0], y[1], y[2], safe, y[4], y[5], rate, pedal, kap, torch, self.grip, self.power, self.drag)
                 y, z = [a+step*b for a, b in zip(x, d)], s+step*ds; y[0] = y[0].clamp(min=3)
             x, s = y, z; l, r = road.at(self.k, s, road.left, road.right)
             off |= (x[3] > l-half+self.slack) | (x[3] < half-r-self.slack) | (x[4].abs() > 1.2) | (x[0] < 4); x[0] = x[0].clamp(min=3)
