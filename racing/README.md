@@ -117,11 +117,12 @@ The last two rows are two-minute races, the others one minute. In nearly all the
 
 ## Run it
 
-It all runs on a CPU. You need [`uv`](https://docs.astral.sh/uv/); everything else installs on the first run. Tracks download when
-first needed. On Linux with no screen, videos also need `sudo apt install libegl1 libegl-mesa0`.
+It all runs on a CPU. You need [`uv`](https://docs.astral.sh/uv/); the packages install on the first run, and tracks
+download when first needed. On Linux with no screen, videos also need `sudo apt install libegl1 libegl-mesa0`.
+
+Run the commands from this folder:
 
 ```bash
-cd RL/racing
 uv run compare.py policies/general.pt policies/practised   # the tables above (35 minutes or so the first time)
 uv run film.py race policies/practised/Suzuka.pt Suzuka race.mp4              # all three cars, as in the video above
 uv run film.py lap policies/practised/Monza.pt Monza monza.mp4                # one car and the ghost, in 3D
@@ -143,18 +144,20 @@ The general driver took several hours of practice, in stages, while the code was
 commands follow the same path and have each been tried briefly, but not run from start to finish, so expect
 different numbers.
 
-| File | What it does |
-|---|---|
-| `track.py` | loads the circuits and makes the bent copies |
-| `car.py` | the car's equations |
-| `drive.py` | the simulator, the policy and trial-and-error learning |
-| `polish.py` | learning from the slope of the physics |
-| `imitate.py` | learning by copying the LQR |
-| `best.py` | the fastest possible lap |
-| `compare.py` | the LQR driver and the results table |
-| `think.py` | racing another car by thinking ahead |
-| `duel.py` | the attempt to learn overtaking by practice |
-| `film.py` | videos and pictures |
+Only some of this is reinforcement learning (RL):
+
+| | File | What it does |
+|---|---|---|
+| **The world** | `track.py` | loads the circuits and makes the bent copies |
+| | `car.py` | the car's equations |
+| **Learning by practice (RL)** | `drive.py` | the simulator, the policy and trial-and-error learning |
+| | `polish.py` | learning from the slope of the physics |
+| | `duel.py` | the attempt to learn overtaking by practice |
+| **Learning by copying** | `imitate.py` | copies the LQR |
+| **Calculating** | `best.py` | the fastest possible lap |
+| | `compare.py` | the LQR driver and the results table |
+| | `think.py` | racing another car by thinking ahead, using a self-taught driver |
+| **Showing** | `film.py` | videos and pictures |
 
 Track layouts come from the [TUM racetrack database](https://github.com/TUMFTM/racetrack-database) (LGPL-3.0). They
 aren't stored here.
