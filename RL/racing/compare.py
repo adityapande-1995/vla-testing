@@ -24,15 +24,15 @@ LOOK = .025
 BIG = np.array([3, 2, .4, 1, .1, .1])                     # react no harder than this: LQR only holds for small errors
 
 def plan(name, spare=SPARE):
-    """A planned lap (state and control every 3 m) and the feedback gains along it."""
-    grip, room, slip = spare; out = PLANS/f"{grip}_{room}_{slip}"; file = out/f"{name}.npz"
-    if not file.exists(): solve(name, grip=car.GRIP*grip, margin=room, slip=slip, out=out, starts=1 if "_" in name else 4)
+    """A planned lap (state and control every 3 m) and the feedback gains along it. A fourth number in spare gives the car less engine power."""
+    grip, room, slip, push = *spare, *[1]*(4-len(spare)); out = PLANS/"_".join(map(str, spare)); file = out/f"{name}.npz"
+    if not file.exists(): solve(name, grip=car.GRIP*grip, margin=room, slip=slip, power=car.POWER*push, out=out, starts=1 if "_" in name else 4)
     d = np.load(file); t = Track(name); N = len(d["s"]); h = t.length/N
     if not d["solved"]: raise ValueError(f"no plan for {name}")
     x, u = np.stack([d[f] for f in FIELDS], 1), np.stack([d["rate"], d["pedal"]], 1)
     if "gains" in d: return h, x, u, d["gains"]
     def per_metre(z, kap):                                    # change per metre, as a function of state and control
-        f, ds = car.derivatives(*z, kap, torch, car.GRIP*grip); return torch.stack(f)/ds
+        f, ds = car.derivatives(*z, kap, torch, car.GRIP*grip, car.POWER*push); return torch.stack(f)/ds
     J = torch.func.vmap(torch.func.jacrev(per_metre))(torch.tensor(np.hstack([x, u])), torch.tensor(t.at(d["s"], "kappa")))
     M = torch.zeros(N, 8, 8, dtype=torch.float64); M[:,:6] = J*h; M = torch.matrix_exp(M).numpy()
     A, B = M[:,:6,:6], M[:,:6,6:]; S = Q.copy(); K = np.zeros((N, 2, 6))
@@ -44,7 +44,7 @@ def plan(name, spare=SPARE):
 class Lqr:
     """Follows one planned lap per track. Drives like the policy: 25 decisions a second."""
     def __init__(self, names, spare=SPARE, mirror=False):
-        plans = [plan(n, spare) for n in names]; flip = np.array([1, -1, -1, -1, -1, -1]); f2 = np.array([-1, 1])
+        plans = [plan(*n) if isinstance(n, tuple) else plan(n, spare) for n in names]; flip = np.array([1, -1, -1, -1, -1, -1]); f2 = np.array([-1, 1])
         if mirror: plans += [(h, x*flip, u*f2, K*f2[:,None]*flip) for h, x, u, K in plans]
         cat = lambda i: torch.tensor(np.concatenate([p[i] for p in plans]), dtype=torch.float32)
         self.x, self.u, self.K = cat(1), cat(2), cat(3); self.h = torch.tensor([p[0] for p in plans], dtype=torch.float32)
