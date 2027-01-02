@@ -157,9 +157,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     jobs = json.loads(a.jobs)
     task_id = [t.language for t in benchmark.get_benchmark_dict()[a.suite]().tasks].index(jobs[0]["scene"])
-    cfg = LiberoEnvConfig(
-        task=a.suite, task_ids=[task_id], episode_length=1_000_000
-    )  # max_steps is set per run
+    # max_steps is set per run
+    cfg = LiberoEnvConfig(task=a.suite, task_ids=[task_id], episode_length=1_000_000)
     env = make_task_env(cfg, a.suite, task_id, n_envs=1)
     broken = False
     for j in jobs:

@@ -364,7 +364,8 @@ def ffmpeg(*args):
 
 
 def compare(folder):
-    """Write a results table, and one labelled side-by-side video per prompt and layout tried on several models."""
+    """Write a results table, and one labelled side-by-side video per prompt and layout tried on several
+    models."""
     rows = [json.loads(l) for l in (folder / "results.jsonl").read_text().splitlines()]
     rows = [r for r in rows if "error" not in r]
     tests, models = {}, list(dict.fromkeys(r["model"] for r in rows))
