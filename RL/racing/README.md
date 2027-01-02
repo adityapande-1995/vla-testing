@@ -159,7 +159,10 @@ different numbers.
 Track layouts come from the [TUM racetrack database](https://github.com/TUMFTM/racetrack-database) (LGPL-3.0). They
 aren't stored here.
 
-## Next
+## To do
 
-- **Defending**, and more than two cars.
-- **Quicker at new circuits**, without the practice session.
+- [ ] **Defend:** the car in front should be able to move over and block.
+- [ ] **Set up a pass:** for example, get a better run out of the corner before a straight. This is the best chance of getting past
+  the LQR at full speed, which it has never managed.
+- [ ] **Race more than two cars.**
+- [ ] **Be quicker at new circuits**, without the practice session.
