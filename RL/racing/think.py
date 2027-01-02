@@ -81,7 +81,9 @@ class Lines(Lqr):
         super().__init__([name])
         count = len(self.x)
         s = float(self.h[0]) * np.arange(count)
-        _, (p,) = laps(lambda c: c.act(pol.steer(c.see())), [name], trace=True)
+        (t,), (p,) = laps(lambda c: c.act(pol.steer(c.see())), [name], trace=True)
+        if t is None:
+            raise SystemExit(f"This driver can't finish a lap of {name} alone, so it can't race there")
         own = np.stack(
             [
                 np.interp(s, p[:, 1] % (s[-1] + float(self.h[0])), p[:, i], period=s[-1] + float(self.h[0]))
