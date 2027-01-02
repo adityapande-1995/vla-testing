@@ -169,3 +169,6 @@ aren't stored here.
   the LQR at full speed, which it has never managed.
 - [ ] **Race more than two cars.**
 - [ ] **Be quicker at new circuits**, without the practice session.
+- [ ] **Try MPC** (model predictive control) as another classical driver: work out the best next few seconds from the car's
+  equations, many times a second, instead of steering back to a fixed plan like the LQR. It might cope better when there's
+  less grip than planned.

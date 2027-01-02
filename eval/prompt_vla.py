@@ -62,11 +62,17 @@ def step(self, action):
 LiberoEnv.reset, LiberoEnv.step = reset, step
 
 loaded = {}
+# Changed versions of a model, to test in the same way: name -> function that takes the loaded policy and returns
+# the changed one. Another script can import this one, add to VARIANTS, call main(), and name one in a job's "variant".
+VARIANTS = {}
 
 
-def load(model):
+def load(model, variant=None):
     """Load a checkpoint ("repo" or "repo@revision"), keeping only one in GPU memory."""
-    if model not in loaded:
+    if variant is not None and variant not in VARIANTS:
+        raise ValueError(f"unknown variant {variant!r}; available: {sorted(VARIANTS)}")
+    key = model, variant
+    if key not in loaded:
         loaded.clear()
         gc.collect()
         torch.cuda.empty_cache()
@@ -78,6 +84,8 @@ def load(model):
         policy = (
             get_policy_class(config.type).from_pretrained(repo, config=config, revision=rev).to("cuda").eval()
         )
+        if variant is not None:
+            policy = VARIANTS[variant](policy)
         pre, post = make_pre_post_processors(policy.config, pretrained_path=src, pretrained_revision=src_rev)
         passes = next(
             (
@@ -87,7 +95,7 @@ def load(model):
             ),
             None,
         )
-        loaded[model] = (
+        loaded[key] = (
             policy,
             pre,
             post,
@@ -95,7 +103,7 @@ def load(model):
             passes,
             passes and getattr(policy.config, passes),
         )
-    return loaded[model]
+    return loaded[key]
 
 
 def find_goal(text):
@@ -110,7 +118,7 @@ def find_goal(text):
 
 def run(env, cfg, j, out):
     t = time.time()
-    policy, pre, post, replan, passes, default_passes = load(j["model"])
+    policy, pre, post, replan, passes, default_passes = load(j["model"], j["variant"])
     absolute = policy.config.type in ABSOLUTE
     now.update(
         j,
@@ -125,23 +133,27 @@ def run(env, cfg, j, out):
     if passes:
         setattr(policy.config, passes, j["denoise_steps"] or default_passes)
     env_pre, env_post = make_env_pre_post_processors(env_cfg=cfg, policy_cfg=policy.config)
-    frames = []
+    frames, steps = [], 0
 
     def hook(obs):
+        nonlocal steps
+        steps += 1
         obs["task"] = [j["prompt"]]  # <- the prompt override
-        views = [obs[f"observation.images.{k}"][0] for k in ("image", "image2")]
-        frames.append((torch.cat(views, dim=2).clamp(0, 1) * 255).byte().permute(1, 2, 0).cpu())
+        if j["video"]:
+            views = [obs[f"observation.images.{k}"][0] for k in ("image", "image2")]
+            frames.append((torch.cat(views, dim=2).clamp(0, 1) * 255).byte().permute(1, 2, 0).cpu())
         return env_pre(obs)
 
     set_seed(j["seed"])
     r = rollout(env, policy, hook, env_post, pre, post, seeds=[j["seed"]], max_episode_steps=j["max_steps"])
-    write_video(str(out / f"{j['name']}.mp4"), torch.stack(frames).numpy(), j["video_fps"])
+    if j["video"]:
+        write_video(str(out / f"{j['name']}.mp4"), torch.stack(frames).numpy(), j["video_fps"])
     end = positions(now["sim"])
     moved = sorted(n for n, p in now["start"].items() if ((end[n] - p) ** 2).sum() ** 0.5 > 0.05)
     return {
         "name": j["name"],
         "success": bool(r["success"].any()),
-        "steps": len(frames),
+        "steps": steps,
         "moved": moved,
         "sec": round(time.time() - t),
     }
@@ -171,6 +183,8 @@ def main():
             "replan_every": None,
             "denoise_steps": None,
             "video_fps": 20,
+            "video": True,
+            "variant": None,
             **j,
         }
         try:
