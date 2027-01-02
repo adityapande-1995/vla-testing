@@ -56,7 +56,8 @@ tried on a real machine yet.
 
 ## How it works
 
-`vla` sets up the machine with `setup.sh` and runs `prompt_vla.py` there. That script loops: camera images and your
+`vla` sets up the machine with `setup.sh` and runs `prompt_vla.py` there, using
+[`common/colab.py`](../common/colab.py) to rent and follow the Colab machine. That script loops: camera images and your
 prompt go into the model, small hand movements come out, and the simulator carries them out.
 
 Built on [LeRobot](https://github.com/huggingface/lerobot) (models and simulator integration) and

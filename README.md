@@ -12,8 +12,9 @@ Experiments with robots, cars and AI in simulation. There are three separate pro
 |---|---|---|
 | ![Three models trying to put two cans in a basket](eval/docs/highlights.gif) | ![A humanoid robot learning to shoot hoops](basketball/docs/form.gif) | ![A self-taught race car, a classical controller and the fastest possible lap at Suzuka](racing/docs/race.gif) |
 
-The projects share no code or packages, so you can use one without the others. Go into its folder and follow the README
-there, which has the full results and how to run it.
+Each project installs its own packages, so you can use one without the others. Go into its folder and follow the README
+there, which has the full results and how to run it. The one shared piece is [`common/colab.py`](common/colab.py), which
+runs commands on a Google Colab GPU. So far only `eval` uses it.
 
 ## Requirements
 
