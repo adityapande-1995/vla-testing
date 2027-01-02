@@ -62,9 +62,17 @@ class Lqr:
         return a[:,0].clamp(-car.MAX_RATE, car.MAX_RATE), a[:,1].clamp(-1, 1)
     def __call__(self, c): return c.move(*self.control(c))
 
+def fastest(name, grip):
+    """The fastest possible lap at this share of normal grip. On a slippery track even a perfect lap is slower."""
+    from drive import optimum
+    if grip == 1: return optimum(name)
+    out = PLANS/f"best_{grip}"; file = out/f"{name}.npz"
+    if not file.exists(): solve(name, grip=car.GRIP*grip, out=out)
+    return float(np.load(file)["lap"])
+
 def table(policies, names):
-    """Lap times side by side. A policy given as a folder has one file per track: the driver after practising there."""
-    from drive import laps, load, optimum
+    """Lap times side by side, each compared with the fastest possible lap at that grip. A policy given as a folder has one file per track: the driver after practising there."""
+    from drive import laps, load
     def driver(p):
         if not Path(p).is_dir(): pol = load(p); return lambda grip: laps(lambda c: c.act(pol.steer(c.see())), names, grip=grip)
         each = [load(Path(p)/f"{n}.pt") for n in names]
@@ -74,8 +82,8 @@ def table(policies, names):
         times = out[label] = [d(car.GRIP*grip) for _, d in who]
         print(f"\n{label:14s}"+"".join(f"{w:>18s}" for w, _ in who)+f"{'fastest possible':>18s}")
         for i, n in enumerate(names):
-            best = optimum(n); print(f"{n:14s}"+"".join(f"{f'{t[i]:.2f} s {100*(t[i]/best-1):+5.1f}%' if t[i] else 'off the track':>18s}" for t in times)+f"{best:16.2f} s", flush=True)
-        done = [[x/optimum(n)-1 for n, x in zip(names, t) if x] for t in times]
+            best = fastest(n, grip); print(f"{n:14s}"+"".join(f"{f'{t[i]:.2f} s {100*(t[i]/best-1):+5.1f}%' if t[i] else 'off the track':>18s}" for t in times)+f"{best:16.2f} s", flush=True)
+        done = [[x/fastest(n, grip)-1 for n, x in zip(names, t) if x] for t in times]
         print(f"{'average':14s}"+"".join(f"{f'{len(d)}/{len(names)} '+(f'{100*np.mean(d):+5.1f}%' if d else '      '):>18s}" for d in done), flush=True)
     return out
 
