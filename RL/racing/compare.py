@@ -2,7 +2,7 @@
 
   uv run compare.py POLICY.pt|FOLDER ... [TRACK ...]   lap times: learned drivers, the LQR driver, fastest possible
 
-The plan is a lap from best.py that leaves something in hand: 3% of grip, half a metre at the edges, and tyres kept short
+The plan is a lap from best.py that leaves something in hand: 3% of grip, 0.6 m at the edges, and tyres kept short
 of sliding. Along it, LQR (the standard way to compute feedback for a known model) gives the steering and pedal
 corrections for every 3 m of road. Unlike the policy, it needs the car's equations and a new plan for each track.
 """
@@ -15,12 +15,12 @@ from track import ALL, TEST, Track
 
 PLANS = Path(__file__).parent/"plans"
 # What a plan leaves in hand: share of grip used, room at the edges (m), most tyre slip (rad; grip peaks at about 0.1)
-SPARE = .97, .5, .085                                        # the quickest that rarely goes off, on the practice tracks
+SPARE = .97, .6, .075                                        # the quickest that rarely goes off, on the practice tracks
 FIELDS = ("vx", "vy", "r", "n", "mu", "delta")
-Q = np.diag([1, .3, 5, 1/.2, 1/.03, 1/.05])**2*.1            # how much each error matters...
+Q = np.diag([1, .3, 15, 1/.2, 1/.03, 1/.05])**2*.1            # how much each error matters...
 R = np.diag([1/.5, 1/.3])**2                                  # ...against how much correction it takes
 
-LOOK = .02
+LOOK = .025
 BIG = np.array([3, 2, .4, 1, .1, .1])                     # react no harder than this: LQR only holds for small errors
 
 def plan(name, spare=SPARE):
