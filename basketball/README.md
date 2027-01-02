@@ -111,10 +111,11 @@ strength and ball weight. That column is the better guide to real life.
 
 ## Run it
 
-Testing, filming and the arm-only training run on a laptop. Whole-body training needs an NVIDIA GPU. You need [`uv`](https://docs.astral.sh/uv/), and `ffmpeg` for videos.
-Run the commands from this folder: the first one installs MuJoCo, PyTorch and ONNX Runtime, at the versions in `uv.lock`, and
-downloads the robot files. It's the same install with or without a GPU: on Linux, PyTorch uses an NVIDIA GPU if it finds one. That
-makes it large, about 6 GB there.
+Testing, filming and the arm-only training run on a laptop. Whole-body training needs an NVIDIA GPU. You need
+[`uv`](https://docs.astral.sh/uv/), and `ffmpeg` for videos.
+
+Run the commands from this folder. The first one installs the packages, at the versions in `uv.lock`, and downloads the
+robot files. On Linux that's about 6 GB, because the same install works with or without an NVIDIA GPU.
 
 Whole-body:
 

@@ -9,5 +9,5 @@ __pycache__/
 .vla/
 .venv/
 # downloaded or worked out again on demand
-RL/racing/tracks/
-RL/racing/plans/
+racing/tracks/
+racing/plans/
