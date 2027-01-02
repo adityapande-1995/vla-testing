@@ -1,7 +1,3 @@
-# /// script
-# requires-python = ">=3.11,<3.14"
-# dependencies = ["mujoco==4.2.0", "mujoco-warp==4.2.0", "onnxruntime", "huggingface_hub", "numpy", "torch"]
-# ///
 """Learn to shoot with the whole body: 29 joints, 50 decisions a second, and the robot chooses when to let go.
 
   uv run wholebody.py train RUN_DIR SECONDS [ROBOTS] [FROM.pt]    needs an NVIDIA GPU to be useful

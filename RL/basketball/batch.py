@@ -1,7 +1,3 @@
-# /// script
-# requires-python = ">=3.11,<3.14"
-# dependencies = ["mujoco==4.2.0", "mujoco-warp==4.2.0", "onnxruntime", "huggingface_hub", "numpy", "torch"]
-# ///
 """Many G1s with a ball at once, on a GPU (MuJoCo Warp). The base for whole-body training.
 
   uv run batch.py check                 compare with ordinary MuJoCo

@@ -1,7 +1,3 @@
-# /// script
-# requires-python = ">=3.10,<3.14"
-# dependencies = ["mujoco", "onnxruntime", "huggingface_hub", "numpy", "torch"]
-# ///
 """Learn to shoot from anywhere in an area, with reinforcement learning (PPO).
 
   uv run train.py train RUN_DIR SECONDS     practise; saves a checkpoint every few rounds

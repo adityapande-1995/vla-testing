@@ -1,0 +1,16 @@
+[project]
+name = "basketball"
+version = "0.1.0"
+description = "A Unitree G1 humanoid learning to shoot a basketball, with reinforcement learning"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "huggingface-hub>=0.24",
+    "mujoco==4.2.0",         # scores depend on the simulator version, and mujoco-warp has to match it
+    "mujoco-warp==4.2.0",
+    "numpy>=1.26",
+    "onnxruntime>=1.17",
+    "torch>=2.3",            # the ordinary build: on Linux it uses an NVIDIA GPU if there is one, and the CPU if not
+]
+
+[tool.uv]
+package = false

@@ -1,7 +1,3 @@
-# /// script
-# requires-python = ">=3.10,<3.14"
-# dependencies = ["mujoco", "onnxruntime", "huggingface_hub", "numpy"]
-# ///
 """How hard can a Unitree G1 throw a ball, and can it hit a hoop? Searches over one-arm throws (no learning yet).
 
   uv run throw.py max   BALL OUT.json                          hardest up-and-forward throw that keeps it standing
