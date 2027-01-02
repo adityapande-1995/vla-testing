@@ -2,7 +2,9 @@
 
 python prompt_vla.py --suite libero_goal --out DIR --jobs '[{"name":"x","prompt":"turn on the stove","scene":"turn on the stove"}]'
 """
+
 import argparse, gc, json, os, time, traceback
+
 os.environ.setdefault("MUJOCO_GL", "egl")
 from pathlib import Path
 
@@ -30,8 +32,10 @@ ABSOLUTE = {"xvla"}  # model types that output target positions instead of relat
 now = {}  # settings of the current run, read by the two patches below
 _reset, _step = LiberoEnv.reset, LiberoEnv.step
 
+
 def positions(sim):
     return {n: sim.sim.data.body_xpos[i].copy() for n, i in sim.obj_body_id.items()}
+
 
 def reset(self, seed=None, **kw):
     self._ensure_env()
@@ -49,27 +53,50 @@ def reset(self, seed=None, **kw):
     now["sim"], now["start"] = sim, positions(sim)
     return out
 
+
 def step(self, action):
     obs, reward, terminated, truncated, info = _step(self, action)
     return obs, reward, terminated and now["stop_on_success"], truncated, info
 
+
 LiberoEnv.reset, LiberoEnv.step = reset, step
 
 loaded = {}
+
+
 def load(model):
     """Load a checkpoint ("repo" or "repo@revision"), keeping only one in GPU memory."""
     if model not in loaded:
-        loaded.clear(); gc.collect(); torch.cuda.empty_cache()
+        loaded.clear()
+        gc.collect()
+        torch.cuda.empty_cache()
         repo, _, rev = model.partition("@")
         rev = rev or PINNED.get(repo)
         src = BORROW.get(repo, repo)
         src_rev = PINNED.get(src) if src != repo else rev
         config = PreTrainedConfig.from_pretrained(src, revision=src_rev)
-        policy = get_policy_class(config.type).from_pretrained(repo, config=config, revision=rev).to("cuda").eval()
+        policy = (
+            get_policy_class(config.type).from_pretrained(repo, config=config, revision=rev).to("cuda").eval()
+        )
         pre, post = make_pre_post_processors(policy.config, pretrained_path=src, pretrained_revision=src_rev)
-        passes = next((k for k in ("num_steps", "num_inference_steps", "num_denoising_steps") if hasattr(policy.config, k)), None)
-        loaded[model] = policy, pre, post, policy.config.n_action_steps, passes, passes and getattr(policy.config, passes)
+        passes = next(
+            (
+                k
+                for k in ("num_steps", "num_inference_steps", "num_denoising_steps")
+                if hasattr(policy.config, k)
+            ),
+            None,
+        )
+        loaded[model] = (
+            policy,
+            pre,
+            post,
+            policy.config.n_action_steps,
+            passes,
+            passes and getattr(policy.config, passes),
+        )
     return loaded[model]
+
 
 def find_goal(text):
     """The success condition of the LIBERO task called `text`."""
@@ -80,16 +107,23 @@ def find_goal(text):
                 return bddl_utils.robosuite_parse_problem(path)["goal_state"]
     raise ValueError(f"unknown goal: {text}")
 
+
 def run(env, cfg, j, out):
     t = time.time()
     policy, pre, post, replan, passes, default_passes = load(j["model"])
     absolute = policy.config.type in ABSOLUTE
-    now.update(j, goal_state=find_goal(j.get("goal") or j["scene"]), control_mode="absolute" if absolute else "relative")
+    now.update(
+        j,
+        goal_state=find_goal(j.get("goal") or j["scene"]),
+        control_mode="absolute" if absolute else "relative",
+    )
     policy.config.n_action_steps = j["replan_every"] or replan
     if policy.config.n_action_steps > policy.config.chunk_size:
         raise ValueError(f"replan_every can be at most {policy.config.chunk_size} for this model")
-    if j["denoise_steps"] and not passes: raise ValueError("this model has no denoise_steps setting")
-    if passes: setattr(policy.config, passes, j["denoise_steps"] or default_passes)
+    if j["denoise_steps"] and not passes:
+        raise ValueError("this model has no denoise_steps setting")
+    if passes:
+        setattr(policy.config, passes, j["denoise_steps"] or default_passes)
     env_pre, env_post = make_env_pre_post_processors(env_cfg=cfg, policy_cfg=policy.config)
     frames = []
 
@@ -104,8 +138,14 @@ def run(env, cfg, j, out):
     write_video(str(out / f"{j['name']}.mp4"), torch.stack(frames).numpy(), j["video_fps"])
     end = positions(now["sim"])
     moved = sorted(n for n, p in now["start"].items() if ((end[n] - p) ** 2).sum() ** 0.5 > 0.05)
-    return {"name": j["name"], "success": bool(r["success"].any()), "steps": len(frames), "moved": moved,
-            "sec": round(time.time() - t)}
+    return {
+        "name": j["name"],
+        "success": bool(r["success"].any()),
+        "steps": len(frames),
+        "moved": moved,
+        "sec": round(time.time() - t),
+    }
+
 
 def main():
     p = argparse.ArgumentParser()
@@ -113,24 +153,41 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--suite", required=True)
     a = p.parse_args()
-    out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
     jobs = json.loads(a.jobs)
     task_id = [t.language for t in benchmark.get_benchmark_dict()[a.suite]().tasks].index(jobs[0]["scene"])
-    cfg = LiberoEnvConfig(task=a.suite, task_ids=[task_id], episode_length=1_000_000)  # max_steps is set per run
+    # max_steps is set per run
+    cfg = LiberoEnvConfig(task=a.suite, task_ids=[task_id], episode_length=1_000_000)
     env = make_task_env(cfg, a.suite, task_id, n_envs=1)
     broken = False
     for j in jobs:
-        j = {"layout": 0, "seed": 0, "max_steps": 300, "reset": True, "stop_on_success": True, "replan_every": None,
-             "denoise_steps": None, "video_fps": 20, **j}
+        j = {
+            "layout": 0,
+            "seed": 0,
+            "max_steps": 300,
+            "reset": True,
+            "stop_on_success": True,
+            "replan_every": None,
+            "denoise_steps": None,
+            "video_fps": 20,
+            **j,
+        }
         try:
-            if broken and not j["reset"]: raise RuntimeError("the run it continues from failed")
+            if broken and not j["reset"]:
+                raise RuntimeError("the run it continues from failed")
             print("RESULT", json.dumps(run(env, cfg, j, out)), flush=True)
             broken = False
         except Exception as e:  # one bad run should not lose the others
             broken = True
             traceback.print_exc()
-            print("RESULT", json.dumps({"name": j["name"], "error": f"{type(e).__name__}: {e}"[:600]}), flush=True)
+            print(
+                "RESULT",
+                json.dumps({"name": j["name"], "error": f"{type(e).__name__}: {e}"[:600]}),
+                flush=True,
+            )
     env.close()
+
 
 if __name__ == "__main__":
     main()

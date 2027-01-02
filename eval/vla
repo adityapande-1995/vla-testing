@@ -10,6 +10,7 @@
   ./vla compare FOLDER    rebuild the side-by-side videos and table for a results folder
   ./vla stop              shut down a Colab GPU left on with keep: true
 """
+
 import itertools, json, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
 
@@ -24,89 +25,134 @@ SIM_ENV = {"MPLBACKEND": "agg", "MUJOCO_GL": "egl"}
 # run() calls on_line for every line the command prints, as it appears, and returns the whole output.
 # To add another kind of remote, write a class like Colab and list it in REMOTES.
 
+
 class Local:
     label = "this machine"
+
     def __init__(self, options=None):
         self.home = str(Path(os.environ.get("VLA_HOME", HERE / ".vla")).resolve())
         self.code, self.out = str(HERE), None  # out: straight into the results folder
-    def start(self): pass
+
+    def start(self):
+        pass
+
     def run(self, cmd, limit, on_line=lambda line: None):
         with tempfile.TemporaryFile("w+") as err:
-            p = subprocess.Popen(["timeout", str(limit), *cmd], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
-                                 text=True, env={**os.environ, "VLA_HOME": self.home, **SIM_ENV})
+            p = subprocess.Popen(
+                ["timeout", str(limit), *cmd],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=err,
+                text=True,
+                env={**os.environ, "VLA_HOME": self.home, **SIM_ENV},
+            )
             lines = []
             for line in p.stdout:
-                lines.append(line); on_line(line)
+                lines.append(line)
+                on_line(line)
             if p.wait():
-                err.seek(0); lines.append(err.read()[-3000:])
+                err.seek(0)
+                lines.append(err.read()[-3000:])
         return "".join(lines)
-    def fetch(self, name, folder): pass  # already in the results folder
-    def finish(self): pass
+
+    def fetch(self, name, folder):
+        pass  # already in the results folder
+
+    def finish(self):
+        pass
+
 
 class Colab:
     OPTIONS = {"gpu": "T4", "keep": False}
     session = "vla-cli"  # our own session name, so we never touch other Colab sessions
     home, code, out = "/content", "/content", "/content/demo"
+
     def __init__(self, options):
         self.gpu, self.keep = options["gpu"], options["keep"]
         self.label = f"Colab {self.gpu}"
+
     def cli(self, *args, stdin=None, timeout=120):
         r = subprocess.run(["colab", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
         return r.stdout + r.stderr
+
     def running(self):
         """True or False, or None if Colab could not be asked (e.g. signed out)."""
-        r = subprocess.run(["colab", "sessions"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        r = subprocess.run(
+            ["colab", "sessions"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120
+        )
         return None if r.returncode else f"[{self.session}]" in r.stdout + r.stderr
+
     def start(self):
         on = self.running()
-        if on is None: sys.exit("Can't reach Colab. Run `colab sessions` in a terminal and sign in if asked.")
+        if on is None:
+            sys.exit("Can't reach Colab. Run `colab sessions` in a terminal and sign in if asked.")
         if not on:
             print(f"starting {self.gpu}...", flush=True)
             out = self.cli("new", "-s", self.session, "--gpu", self.gpu, timeout=300)
-            if "READY" not in out: sys.exit("Could not start the GPU:\n" + out[-1500:])
+            if "READY" not in out:
+                sys.exit("Could not start the GPU:\n" + out[-1500:])
         for f in ("setup.sh", "requirements.lock.txt", "prompt_vla.py"):
             out = self.cli("upload", "-s", self.session, str(HERE / f), f"{self.code}/{f}")
-            if "Uploaded" not in out: sys.exit("Upload failed:\n" + out[-1500:])
+            if "Uploaded" not in out:
+                sys.exit("Upload failed:\n" + out[-1500:])
+
     def run(self, cmd, limit, on_line=lambda line: None):
         """Start cmd detached on the VM and follow its log, so a dropped connection doesn't end the run."""
         log = f"/content/vla-{time.time_ns()}.log"
         inner = '"$@" > "$LOG" 2> "$LOG.err"; c=$?; [ $c = 0 ] || tail -c 3000 "$LOG.err" >> "$LOG"; echo; echo "VLA_EXIT $c" >> "$LOG"'
-        code = ("import os, subprocess\n"
-                f"if not os.path.exists({log!r}):\n"  # so that retrying can't start it twice
-                f"    open({log!r}, 'w').close()\n"
-                f"    subprocess.Popen(['bash', '-c', {inner!r}, 'vla', 'timeout', '{limit}', *{cmd!r}], stdin=subprocess.DEVNULL,\n"
-                f"        stdout=subprocess.DEVNULL, start_new_session=True, env={{**os.environ, **{ {'VLA_HOME': self.home, 'LOG': log, **SIM_ENV}!r}}})\n"
-                "print('LAUNCHED')\n")
+        code = (
+            "import os, subprocess\n"
+            f"if not os.path.exists({log!r}):\n"  # so that retrying can't start it twice
+            f"    open({log!r}, 'w').close()\n"
+            f"    subprocess.Popen(['bash', '-c', {inner!r}, 'vla', 'timeout', '{limit}', *{cmd!r}], stdin=subprocess.DEVNULL,\n"
+            f"        stdout=subprocess.DEVNULL, start_new_session=True, env={{**os.environ, **{ {'VLA_HOME': self.home, 'LOG': log, **SIM_ENV}!r}}})\n"
+            "print('LAUNCHED')\n"
+        )
         for attempt in range(4):
             out = self.cli("exec", "-s", self.session, "--timeout", "60", stdin=code)
-            if "LAUNCHED" in out: break
+            if "LAUNCHED" in out:
+                break
             time.sleep(5 * attempt)
-        else: sys.exit("Could not start the command on the VM:\n" + out[-1500:])
+        else:
+            sys.exit("Could not start the command on the VM:\n" + out[-1500:])
         # Colab reclaims machines whose notebook kernel is idle, and a detached command doesn't count as
         # activity. So keep a cell running in the kernel until the command is done.
-        hold = ("import time  # VLA_HOLD\n"
-                f"_end = time.time() + {limit}\n"
-                f"while time.time() < _end and 'VLA_EXIT ' not in open({log!r}).read(): time.sleep(3)\n")
+        hold = (
+            "import time  # VLA_HOLD\n"
+            f"_end = time.time() + {limit}\n"
+            f"while time.time() < _end and 'VLA_EXIT ' not in open({log!r}).read(): time.sleep(3)\n"
+        )
         holder = None
         seen, misses, deadline = "", 0, time.time() + limit + 120
         with tempfile.TemporaryDirectory() as d:
             while time.time() < deadline:
                 if holder is None or holder.poll() is not None:  # first time, or its connection dropped
-                    holder = subprocess.Popen(["colab", "exec", "-s", self.session, "--timeout", "0"], text=True,
-                                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    holder.stdin.write(hold); holder.stdin.close()
+                    holder = subprocess.Popen(
+                        ["colab", "exec", "-s", self.session, "--timeout", "0"],
+                        text=True,
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    holder.stdin.write(hold)
+                    holder.stdin.close()
                 copy = Path(d) / "log"
                 copy.unlink(missing_ok=True)
-                try: self.cli("download", "-s", self.session, log, str(copy), timeout=60)
-                except subprocess.TimeoutExpired: pass
+                try:
+                    self.cli("download", "-s", self.session, log, str(copy), timeout=60)
+                except subprocess.TimeoutExpired:
+                    pass
                 if copy.exists():
                     misses, text = 0, copy.read_text(errors="replace")
-                    text = text[:text.rfind("\n") + 1]  # whole lines only
-                    for line in text[len(seen):].splitlines(): on_line(line)
+                    text = text[: text.rfind("\n") + 1]  # whole lines only
+                    for line in text[len(seen) :].splitlines():
+                        on_line(line)
                     seen = text
                     if re.search(r"^VLA_EXIT \d+$", seen, re.M):
-                        try: holder.wait(20)
-                        except subprocess.TimeoutExpired: holder.kill()
+                        try:
+                            holder.wait(20)
+                        except subprocess.TimeoutExpired:
+                            holder.kill()
                         return seen
                 else:
                     misses += 1
@@ -115,40 +161,59 @@ class Colab:
                         sys.exit("Lost contact with the Colab machine")
                 time.sleep(POLL)
         sys.exit("Timed out:\n" + seen[-1500:])
+
     def fetch(self, name, folder):
         for _ in range(3):
             self.cli("download", "-s", self.session, f"{self.out}/{name}", str(folder / name))
-            if (folder / name).exists(): return
+            if (folder / name).exists():
+                return
             time.sleep(3)
+
     def finish(self):
-        if self.keep: print("GPU left ON. Stop it with: ./vla stop")
-        else: self.stop()
+        if self.keep:
+            print("GPU left ON. Stop it with: ./vla stop")
+        else:
+            self.stop()
+
     def stop(self):
         self.cli("stop", "-s", self.session)
-        if self.running() is False: print("GPU is off.")
-        else: print(f"WARNING: could not confirm the GPU is off! Run: colab stop -s {self.session}")
+        if self.running() is False:
+            print("GPU is off.")
+        else:
+            print(f"WARNING: could not confirm the GPU is off! Run: colab stop -s {self.session}")
+
 
 REMOTES = {"colab": Colab}
+
 
 def pick_place(config):
     """Choose where to run from the file's `mode` and `remote`."""
     mode = config.get("mode", "remote")
-    if mode not in ("local", "remote"): sys.exit(f"mode must be local or remote, got {mode!r}")
+    if mode not in ("local", "remote"):
+        sys.exit(f"mode must be local or remote, got {mode!r}")
     opts = config.get("remote") or {}
-    if not isinstance(opts, dict): sys.exit("remote must be a block with settings like 'type: colab'")
+    if not isinstance(opts, dict):
+        sys.exit("remote must be a block with settings like 'type: colab'")
     opts = dict(opts)
     kind = opts.pop("type", "colab")
-    if kind not in REMOTES: sys.exit(f"unknown remote type {kind!r}; available: {sorted(REMOTES)}")
+    if kind not in REMOTES:
+        sys.exit(f"unknown remote type {kind!r}; available: {sorted(REMOTES)}")
     allowed = REMOTES[kind].OPTIONS
-    if bad := set(opts) - set(allowed): sys.exit(f"remote: unknown setting(s) {sorted(bad)}; allowed: {['type', *allowed]}")
+    if bad := set(opts) - set(allowed):
+        sys.exit(f"remote: unknown setting(s) {sorted(bad)}; allowed: {['type', *allowed]}")
     for k, v in opts.items():
-        if type(v) is not type(allowed[k]): sys.exit(f"remote: {k} should look like {allowed[k]!r}, got {v!r}")
-    if mode == "local": return Local()
+        if type(v) is not type(allowed[k]):
+            sys.exit(f"remote: {k} should look like {allowed[k]!r}, got {v!r}")
+    if mode == "local":
+        return Local()
     return REMOTES[kind]({**allowed, **opts})
 
+
 def check(out, marker):
-    if marker not in out: sys.exit("Failed:\n" + out[-3500:])
+    if marker not in out:
+        sys.exit("Failed:\n" + out[-3500:])
     return out
+
 
 # setting: (default, check, what it must be)
 whole = lambda lo: lambda v: type(v) is int and v >= lo
@@ -169,50 +234,78 @@ PARAMS = {
 
 SWEEP = ("scene", "model", "layout", "seed")  # settings that can be a list
 
+
 def load_yaml(path):
     """Top-level settings are defaults; each entry in `runs` can override any of PARAMS."""
     c = yaml.safe_load(Path(path).read_text())
-    if not isinstance(c, dict): sys.exit(f"{path}: expected settings like 'model: ...'")
+    if not isinstance(c, dict):
+        sys.exit(f"{path}: expected settings like 'model: ...'")
     top = {"mode", "remote", "runs", *PARAMS}
-    if bad := set(c) - top: sys.exit(f"{path}: unknown setting(s) {sorted(bad)}; allowed: {sorted(top)}")
+    if bad := set(c) - top:
+        sys.exit(f"{path}: unknown setting(s) {sorted(bad)}; allowed: {sorted(top)}")
     runs = []
     for i, r in enumerate(c.get("runs") or [], 1):
         r = {"prompt": r} if isinstance(r, str) else r
-        if not isinstance(r, dict) or not isinstance(r.get("prompt"), str): sys.exit(f"{path}: run {i} needs a prompt")
-        if bad := set(r) - {"prompt", *PARAMS}: sys.exit(f"{path}: run {i} has unknown setting(s) {sorted(bad)}")
+        if not isinstance(r, dict) or not isinstance(r.get("prompt"), str):
+            sys.exit(f"{path}: run {i} needs a prompt")
+        if bad := set(r) - {"prompt", *PARAMS}:
+            sys.exit(f"{path}: run {i} has unknown setting(s) {sorted(bad)}")
         r = {**{k: c[k] for k in PARAMS if k in c}, **r}
         lists = [k for k in SWEEP if isinstance(r.get(k), list)]  # a list means: try every combination
-        if any(not r[k] for k in lists): sys.exit(f"{path}: run {i} has an empty list")
-        if lists and r.get("reset") is False: sys.exit(f"{path}: run {i}: lists don't work with reset: false")
+        if any(not r[k] for k in lists):
+            sys.exit(f"{path}: run {i} has an empty list")
+        if lists and r.get("reset") is False:
+            sys.exit(f"{path}: run {i}: lists don't work with reset: false")
         runs += [{**r, **dict(zip(lists, combo))} for combo in itertools.product(*(r[k] for k in lists))]
-    if not runs: sys.exit(f"{path}: add at least one prompt under 'runs'")
+    if not runs:
+        sys.exit(f"{path}: add at least one prompt under 'runs'")
     return c, runs
 
-def short(model): return re.sub(r"[^\w.-]", "_", model.split("/")[-1])
+
+def short(model):
+    return re.sub(r"[^\w.-]", "_", model.split("/")[-1])
+
 
 def prepare(runs, suites):
     """Fill in defaults, check every setting, and group neighbouring runs that share a scene."""
     groups = []
     for i, r in enumerate(runs, 1):
         for k, (default, ok, must) in PARAMS.items():
-            if r.get(k) is None: r[k] = default
-            elif not ok(r[k]): sys.exit(f"run {i}: {k} must be {must}, got {r[k]!r}")
+            if r.get(k) is None:
+                r[k] = default
+            elif not ok(r[k]):
+                sys.exit(f"run {i}: {k} must be {must}, got {r[k]!r}")
         prev = runs[i - 2] if i > 1 else None
-        if not r["reset"] and not prev: sys.exit("run 1: reset can't be false, there is no earlier run to continue from")
+        if not r["reset"] and not prev:
+            sys.exit("run 1: reset can't be false, there is no earlier run to continue from")
         if not r["scene"]:
-            r["scene"] = prev["scene"] if not r["reset"] else r["prompt"] if r["prompt"] in suites else "turn on the stove"
-        if r["scene"] not in suites: sys.exit(f"run {i}: unknown scene {r['scene']!r}, see ./vla list")
+            r["scene"] = (
+                prev["scene"]
+                if not r["reset"]
+                else r["prompt"]
+                if r["prompt"] in suites
+                else "turn on the stove"
+            )
+        if r["scene"] not in suites:
+            sys.exit(f"run {i}: unknown scene {r['scene']!r}, see ./vla list")
         r["goal"] = r["goal"] or r["scene"]
-        if r["goal"] not in suites: sys.exit(f"run {i}: unknown goal {r['goal']!r}, it must be a task from ./vla list")
+        if r["goal"] not in suites:
+            sys.exit(f"run {i}: unknown goal {r['goal']!r}, it must be a task from ./vla list")
         if not r["reset"] and r["scene"] != prev["scene"]:
             sys.exit(f"run {i}: reset: false needs the same scene as the run before it")
         r["max_steps"] = r["max_steps"] or {"libero_goal": 300, "libero_10": 520}.get(suites[r["scene"]], 280)
         # In a continued scene the goal may already be met, which would end the run at once.
-        if r["stop_on_success"] is None: r["stop_on_success"] = r["reset"]
-        r["name"] = f"{i:02d}_{short(r['model'])}_layout{r['layout']}_" + re.sub(r"\W+", "_", r["prompt"].lower()).strip("_")[:40]
-        if not prev or r["scene"] != prev["scene"]: groups.append([])
+        if r["stop_on_success"] is None:
+            r["stop_on_success"] = r["reset"]
+        r["name"] = (
+            f"{i:02d}_{short(r['model'])}_layout{r['layout']}_"
+            + re.sub(r"\W+", "_", r["prompt"].lower()).strip("_")[:40]
+        )
+        if not prev or r["scene"] != prev["scene"]:
+            groups.append([])
         groups[-1].append(r)
     return groups
+
 
 def run_group(place, group, suite, folder):
     limit = 900 + sum(90 + 2 * r["max_steps"] for r in group)
@@ -220,54 +313,89 @@ def run_group(place, group, suite, folder):
 
     def on_line(line):
         nonlocal failed
-        if not line.startswith("RESULT {"): return
+        if not line.startswith("RESULT {"):
+            return
         res = json.loads(line[7:])
         r = todo.pop(res["name"])
         if "error" not in res:
             place.fetch(r["name"] + ".mp4", folder)
-            if not (folder / f"{r['name']}.mp4").exists(): res["error"] = "the video is missing"
+            if not (folder / f"{r['name']}.mp4").exists():
+                res["error"] = "the video is missing"
         failed += "error" in res
-        says = "ERROR " + res["error"] if "error" in res else (
-            f"{'SUCCESS' if res['success'] else 'failed '}  {res['steps'] / 20:.1f}s  moved: {', '.join(res['moved']) or 'nothing'}")
+        says = (
+            "ERROR " + res["error"]
+            if "error" in res
+            else (
+                f"{'SUCCESS' if res['success'] else 'failed '}  {res['steps'] / 20:.1f}s  moved: {', '.join(res['moved']) or 'nothing'}"
+            )
+        )
         print(f"  {short(r['model']):18} layout {r['layout']}  {r['prompt'][:48]:48}  {says}", flush=True)
-        with open(folder / "results.jsonl", "a") as f: f.write(json.dumps({**r, **res, "ran_on": place.label}) + "\n")
+        with open(folder / "results.jsonl", "a") as f:
+            f.write(json.dumps({**r, **res, "ran_on": place.label}) + "\n")
 
-    out = place.run([f"{place.home}/venv/bin/python", f"{place.code}/prompt_vla.py", "--suite", suite,
-                     "--out", place.out or str(folder), "--jobs", json.dumps(group)], limit, on_line)
+    out = place.run(
+        [
+            f"{place.home}/venv/bin/python",
+            f"{place.code}/prompt_vla.py",
+            "--suite",
+            suite,
+            "--out",
+            place.out or str(folder),
+            "--jobs",
+            json.dumps(group),
+        ],
+        limit,
+        on_line,
+    )
     if todo:
         print(f"  ERROR: {len(todo)} run(s) did not finish\n" + out[-2500:], flush=True)
     return failed + len(todo)
 
+
 def ffmpeg(*args):
-    r = subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    if r.returncode: sys.exit("ffmpeg failed:\n" + r.stderr[-1500:])
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", *map(str, args)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode:
+        sys.exit("ffmpeg failed:\n" + r.stderr[-1500:])
+
 
 def compare(folder):
-    """Write a results table, and one labelled side-by-side video per prompt and layout tried on several models."""
+    """Write a results table, and one labelled side-by-side video per prompt and layout tried on several
+    models."""
     rows = [json.loads(l) for l in (folder / "results.jsonl").read_text().splitlines()]
     rows = [r for r in rows if "error" not in r]
     tests, models = {}, list(dict.fromkeys(r["model"] for r in rows))
-    for r in rows: tests.setdefault((r["prompt"], r["scene"], r["goal"]), []).append(r)
+    for r in rows:
+        tests.setdefault((r["prompt"], r["scene"], r["goal"]), []).append(r)
     md = ["| Prompt | " + " | ".join(map(short, models)) + " |", "|---" * (len(models) + 1) + "|"]
     for (prompt, scene, _), rs in tests.items():
         cells = []
         for m in models:
             x = [r["success"] for r in rs if r["model"] == m]
             cells.append(f"{sum(x)}/{len(x)}" if x else "not run")
-        md.append(f"| {prompt}{'' if prompt == scene else f' (scene: {scene})'} | " + " | ".join(cells) + " |")
+        md.append(
+            f"| {prompt}{'' if prompt == scene else f' (scene: {scene})'} | " + " | ".join(cells) + " |"
+        )
     (folder / "summary.md").write_text("\n".join(md) + "\n")
     print("\n" + "\n".join(md))
     made = []
     for n, rs in enumerate(tests.values(), 1):
         for layout, seed in dict.fromkeys((r["layout"], r["seed"]) for r in rs):
             same = {r["model"]: r for r in rs if (r["layout"], r["seed"]) == (layout, seed)}
-            if len(same) < 2: continue
+            if len(same) < 2:
+                continue
             cols = [same[m] for m in models if m in same]
             longest = max(r["steps"] / r["video_fps"] for r in cols) + 1.5
             with tempfile.TemporaryDirectory() as d:
+
                 def text(key, s, size, x, y, color="white", extra=""):
                     (Path(d) / key).write_text(s)
                     return f"drawtext=textfile={d}/{key}:expansion=none:fontsize={size}:fontcolor={color}:x={x}:y={y}{extra}"
+
                 f, inputs = [], []
                 for i, r in enumerate(cols):
                     inputs += ["-i", folder / f"{r['name']}.mp4"]
@@ -275,21 +403,48 @@ def compare(folder):
                     verdict = f"SUCCESS in {end:.1f}s" if r["success"] else "FAILED"
                     color = "0x4ade80" if r["success"] else "0xf87171"
                     # main camera on top, wrist camera below; hold the last frame until the longest run ends
-                    f.append(f"[{i}:v]split[a{i}][b{i}];[a{i}]crop=iw/2:ih:0:0[c{i}];[b{i}]crop=iw/2:ih:iw/2:0[d{i}];"
-                             f"[c{i}][d{i}]vstack,tpad=stop_mode=clone:stop_duration={longest - end:.3f},pad=iw+8:ih+70:4:70:color=0x111111,"
-                             + text(f"m{i}", short(r["model"]), 24, "(w-tw)/2", 8) + ","
-                             + text(f"v{i}", verdict, 22, "(w-tw)/2", 39, color, f":enable='gte(t,{end:.3f})'") + f"[v{i}]")
-                title = f"\"{rs[0]['prompt']}\""
-                note = f"starting layout {layout}" + ("" if rs[0]["prompt"] == rs[0]["scene"] else f"  |  scene normally used for: {rs[0]['scene']}")
+                    f.append(
+                        f"[{i}:v]split[a{i}][b{i}];[a{i}]crop=iw/2:ih:0:0[c{i}];[b{i}]crop=iw/2:ih:iw/2:0[d{i}];"
+                        f"[c{i}][d{i}]vstack,tpad=stop_mode=clone:stop_duration={longest - end:.3f},pad=iw+8:ih+70:4:70:color=0x111111,"
+                        + text(f"m{i}", short(r["model"]), 24, "(w-tw)/2", 8)
+                        + ","
+                        + text(f"v{i}", verdict, 22, "(w-tw)/2", 39, color, f":enable='gte(t,{end:.3f})'")
+                        + f"[v{i}]"
+                    )
+                title = f'"{rs[0]["prompt"]}"'
+                note = f"starting layout {layout}" + (
+                    ""
+                    if rs[0]["prompt"] == rs[0]["scene"]
+                    else f"  |  scene normally used for: {rs[0]['scene']}"
+                )
                 w = 368 * len(cols)
                 size = min(26, int(1.8 * w / len(title)))
-                f.append("".join(f"[v{i}]" for i in range(len(cols))) + f"hstack=inputs={len(cols)},pad=iw:ih+74:0:74:color=0x111111,"
-                         + text("t", title, size, "(w-tw)/2", 12) + "," + text("n", note, min(17, int(1.8 * w / len(note))), "(w-tw)/2", 46, "0xaaaaaa") + "[o]")
+                f.append(
+                    "".join(f"[v{i}]" for i in range(len(cols)))
+                    + f"hstack=inputs={len(cols)},pad=iw:ih+74:0:74:color=0x111111,"
+                    + text("t", title, size, "(w-tw)/2", 12)
+                    + ","
+                    + text("n", note, min(17, int(1.8 * w / len(note))), "(w-tw)/2", 46, "0xaaaaaa")
+                    + "[o]"
+                )
                 path = folder / f"compare_test{n}_layout{layout}{f'_seed{seed}' if seed else ''}.mp4"
-                ffmpeg(*inputs, "-filter_complex", ";".join(f), "-map", "[o]", "-pix_fmt", "yuv420p", "-t", longest, path)
+                ffmpeg(
+                    *inputs,
+                    "-filter_complex",
+                    ";".join(f),
+                    "-map",
+                    "[o]",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-t",
+                    longest,
+                    path,
+                )
                 made.append(path)
-    if made: print("\nSide by side:\n" + "\n".join(f"  {p}" for p in made))
+    if made:
+        print("\nSide by side:\n" + "\n".join(f"  {p}" for p in made))
     return made
+
 
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "compare":
@@ -301,11 +456,15 @@ def main():
     arg = sys.argv[1]
     scenes = [l.split("\t") for l in (HERE / "scenes.tsv").read_text().splitlines()]
     if arg == "list":
-        for suite, name in scenes: print(f"{suite:15} {name}")
+        for suite, name in scenes:
+            print(f"{suite:15} {name}")
         return
-    if arg == "stop": return Colab(Colab.OPTIONS).stop()
-    if not arg.endswith((".yaml", ".yml")): sys.exit(f"{arg!r} is not a .yaml file. Put prompts and settings in one, see experiment.yaml")
-    if not Path(arg).is_file(): sys.exit(f"no such file: {arg}")
+    if arg == "stop":
+        return Colab(Colab.OPTIONS).stop()
+    if not arg.endswith((".yaml", ".yml")):
+        sys.exit(f"{arg!r} is not a .yaml file. Put prompts and settings in one, see experiment.yaml")
+    if not Path(arg).is_file():
+        sys.exit(f"no such file: {arg}")
     config, runs = load_yaml(arg)
     suites = {n: s for s, n in scenes}
     groups = prepare(runs, suites)  # checks everything before renting a GPU
@@ -321,15 +480,20 @@ def main():
         check(place.run(["bash", f"{place.code}/setup.sh"], 1800), "SETUP_OK")
         for n, g in enumerate(groups, 1):
             print(f"\n[{n}/{len(groups)}] scene: {g[0]['scene']}", flush=True)
-            try: failed += run_group(place, g, suites[g[0]["scene"]], folder)
+            try:
+                failed += run_group(place, g, suites[g[0]["scene"]], folder)
             except (SystemExit, Exception) as e:  # one bad group should not lose the others
                 failed += len(g) - sum((folder / f"{r['name']}.mp4").exists() for r in g)
                 print(f"  FAILED: {e}", flush=True)
     finally:
         place.finish()
-    if (folder / "results.jsonl").exists(): compare(folder)
-    if sys.platform == "darwin": subprocess.run(["open", str(folder)])
-    if failed: sys.exit(f"{failed} of {len(runs)} run(s) failed")
+    if (folder / "results.jsonl").exists():
+        compare(folder)
+    if sys.platform == "darwin":
+        subprocess.run(["open", str(folder)])
+    if failed:
+        sys.exit(f"{failed} of {len(runs)} run(s) failed")
+
 
 if __name__ == "__main__":
     main()
